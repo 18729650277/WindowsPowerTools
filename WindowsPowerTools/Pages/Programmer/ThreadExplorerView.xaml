@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WindowsPowerTools.Pages.Programmer.ThreadExplorerView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WindowsPowerTools.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 顶部：PID + 枚举（左），查看信息 / 保护 / 结束（右） -->
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                <TextBlock x:Name="PidLabel" VerticalAlignment="Center" />
+                <TextBox
+                    x:Name="PidBox"
+                    Width="110"
+                    PlaceholderText="1234" />
+                <Button
+                    x:Name="EnumerateButton"
+                    Height="32"
+                    Click="EnumerateButton_Click" />
+            </StackPanel>
+
+            <StackPanel
+                Grid.Column="2"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="6">
+                <Button
+                    x:Name="InfoButton"
+                    Height="32"
+                    IsEnabled="False"
+                    Click="InfoButton_Click" />
+                <Button
+                    x:Name="ProtectButton"
+                    Height="32"
+                    IsEnabled="False"
+                    Click="ProtectButton_Click" />
+                <Button
+                    x:Name="TerminateButton"
+                    Height="32"
+                    IsEnabled="False"
+                    Click="TerminateButton_Click" />
+                <Button
+                    x:Name="KernelTerminateButton"
+                    Height="32"
+                    IsEnabled="False"
+                    Click="KernelTerminateButton_Click" />
+            </StackPanel>
+        </Grid>
+
+        <TextBlock
+            x:Name="StatusText"
+            Grid.Row="1"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            IsTextSelectionEnabled="True"
+            Style="{ThemeResource CaptionTextBlockStyle}"
+            TextWrapping="Wrap" />
+
+        <!-- 线程列表：与进程 / 窗口 / 文件页使用同一个列式列表，支持排序、多选、框选与右键 -->
+        <Grid Grid.Row="2">
+            <controls:ColumnListView x:Name="ThreadTable" />
+
+            <TextBlock
+                x:Name="EmptyText"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                IsHitTestVisible="False"
+                Visibility="Collapsed"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
+    </Grid>
+</UserControl>

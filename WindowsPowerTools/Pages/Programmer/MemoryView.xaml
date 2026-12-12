@@ -1,0 +1,390 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WindowsPowerTools.Pages.Programmer.MemoryView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:local="using:WindowsPowerTools.Pages.Programmer"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <UserControl.Resources>
+        <Style TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="UseSystemFocusVisuals" Value="False" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 顶部：地址范围（只读显示）+ 刷新 + 进程 -->
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                <TextBlock x:Name="StartLabel" VerticalAlignment="Center" />
+                <TextBox
+                    x:Name="StartAddressBox"
+                    Width="170"
+                    FontFamily="Consolas"
+                    IsReadOnly="True"
+                    PlaceholderText="0000000000010000" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6">
+                <TextBlock x:Name="EndLabel" VerticalAlignment="Center" />
+                <TextBox
+                    x:Name="EndAddressBox"
+                    Width="170"
+                    FontFamily="Consolas"
+                    IsReadOnly="True"
+                    PlaceholderText="00007FFFFFFEFFFF" />
+            </StackPanel>
+
+            <Button
+                x:Name="ReadButton"
+                Grid.Column="2"
+                Click="ReadButton_Click" />
+
+            <StackPanel
+                Grid.Column="3"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="6"
+                HorizontalAlignment="Left">
+                <TextBox
+                    x:Name="PidBox"
+                    Width="110"
+                    PlaceholderText="1234" />
+                <Button
+                    x:Name="BrowseProcessButton"
+                    Click="BrowseProcessButton_Click" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 选项：每行显示数、解锁写、操作提示 -->
+        <StackPanel
+            Grid.Row="1"
+            Orientation="Horizontal"
+            Spacing="8">
+            <TextBlock
+                x:Name="RowLengthLabel"
+                VerticalAlignment="Center" />
+            <ComboBox
+                x:Name="RowLengthBox"
+                Width="90"
+                SelectedIndex="0"
+                SelectionChanged="RowLengthBox_SelectionChanged">
+                <ComboBoxItem Content="16" />
+                <ComboBoxItem Content="32" />
+                <ComboBoxItem Content="64" />
+            </ComboBox>
+            <ToggleButton
+                x:Name="WriteUnlockToggle"
+                MinWidth="0"
+                Checked="WriteUnlockToggle_Changed"
+                Unchecked="WriteUnlockToggle_Changed" />
+            <TextBlock
+                x:Name="MemoryHintText"
+                MaxWidth="620"
+                VerticalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <!-- 状态 -->
+        <TextBlock
+            x:Name="StatusText"
+            Grid.Row="2"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            IsTextSelectionEnabled="True"
+            Style="{ThemeResource CaptionTextBlockStyle}"
+            TextWrapping="Wrap" />
+
+        <!-- 内容：地址 / 十六进制 / 文本 / 反汇编（列表，按行全量浏览进程内存） -->
+        <Grid Grid.Row="3" RowSpacing="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- 表头：拖动列右侧手柄可调整列宽 -->
+            <Grid Margin="4,0,4,0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="AddressHeaderColumn" Width="150" />
+                    <ColumnDefinition x:Name="HexHeaderColumn" Width="430" />
+                    <ColumnDefinition x:Name="TextHeaderColumn" Width="150" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="AddressHeader" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="HexHeader" Grid.Column="1" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="TextHeader" Grid.Column="2" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="DisassemblyHeader" Grid.Column="3" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" />
+
+                <Thumb
+                    Width="8"
+                    Margin="0,0,-4,0"
+                    HorizontalAlignment="Right"
+                    Background="Transparent"
+                    DragDelta="ColumnResize_DragDelta"
+                    Tag="address" />
+                <Thumb
+                    Grid.Column="1"
+                    Width="8"
+                    Margin="0,0,-4,0"
+                    HorizontalAlignment="Right"
+                    Background="Transparent"
+                    DragDelta="ColumnResize_DragDelta"
+                    Tag="hex" />
+                <Thumb
+                    Grid.Column="2"
+                    Width="8"
+                    Margin="0,0,-4,0"
+                    HorizontalAlignment="Right"
+                    Background="Transparent"
+                    DragDelta="ColumnResize_DragDelta"
+                    Tag="text" />
+            </Grid>
+
+            <ListView
+                x:Name="MemoryTable"
+                Grid.Row="1"
+                SelectionMode="None">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Height="22" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="{Binding Columns.AddressWidth}" />
+                                <ColumnDefinition Width="{Binding Columns.HexWidth}" />
+                                <ColumnDefinition Width="{Binding Columns.TextWidth}" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 地址：只显示文本，拖动可框选该列 -->
+                            <Border Background="{Binding AddressBackground}" Tag="0">
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    FontFamily="Consolas"
+                                    FontSize="12"
+                                    Text="{Binding AddressText}" />
+                            </Border>
+
+                            <!-- 十六进制：单击选中数值，拖动多选，选中后直接输入修改 -->
+                            <Border
+                                Grid.Column="1"
+                                Background="{Binding HexBackground}"
+                                Tag="1">
+                                <ItemsControl
+                                    VerticalAlignment="Center"
+                                    ItemsSource="{Binding HexBytes}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border
+                                                Margin="0,0,7,0"
+                                                Background="{Binding Background}"
+                                                Tag="{Binding Tag}">
+                                                <TextBlock
+                                                    FontFamily="Consolas"
+                                                    FontSize="12"
+                                                    Text="{Binding Text}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+
+                            <!-- 文本：与十六进制列同步高亮选中的字节 -->
+                            <Border
+                                Grid.Column="2"
+                                Background="{Binding TextBackground}"
+                                Tag="2">
+                                <ItemsControl
+                                    VerticalAlignment="Center"
+                                    ItemsSource="{Binding TextChars}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding Background}">
+                                                <TextBlock
+                                                    FontFamily="Consolas"
+                                                    FontSize="12"
+                                                    Text="{Binding Text}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+
+                            <!-- 反汇编：文本中的 32/64 位有效地址显示为超链接（颜色不变），点击跳转 -->
+                            <Border
+                                Grid.Column="3"
+                                Background="{Binding DisassemblyBackground}"
+                                Tag="3">
+                                <local:DisassemblyTextBlock
+                                    VerticalAlignment="Center"
+                                    AddressInvoked="Disassembly_AddressInvoked"
+                                    FontFamily="Consolas"
+                                    FontSize="12"
+                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                    Text="{Binding DisassemblyText}" />
+                            </Border>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <!-- 全进程内存搜索：十六进制 / UTF-16 / UTF-8，结果双击跳转到内存视图 -->
+            <Grid
+                x:Name="SearchOverlay"
+                Grid.RowSpan="2"
+                Padding="8"
+                Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+                Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock
+                        x:Name="SearchTitle"
+                        VerticalAlignment="Center"
+                        Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <TextBox
+                        x:Name="SearchQueryBox"
+                        Grid.Column="1"
+                        Width="240" />
+                    <ComboBox
+                        x:Name="SearchTypeBox"
+                        Grid.Column="2"
+                        Width="170"
+                        SelectedIndex="0">
+                        <ComboBoxItem x:Name="SearchTypeHexItem" />
+                        <ComboBoxItem x:Name="SearchTypeUtf16Item" />
+                        <ComboBoxItem x:Name="SearchTypeUtf8Item" />
+                    </ComboBox>
+                    <TextBox
+                        x:Name="SearchPidBox"
+                        Grid.Column="3"
+                        Width="110" />
+                    <Button
+                        x:Name="SearchStartButton"
+                        Grid.Column="4"
+                        Click="SearchStartButton_Click" />
+                    <Button
+                        x:Name="SearchViewButton"
+                        Grid.Column="5"
+                        IsEnabled="False"
+                        Click="SearchViewButton_Click" />
+                    <Button
+                        x:Name="SearchCloseButton"
+                        Grid.Column="6"
+                        HorizontalAlignment="Right"
+                        Click="SearchCloseButton_Click" />
+                </Grid>
+
+                <StackPanel
+                    Grid.Row="1"
+                    Margin="0,8,0,0"
+                    Spacing="4">
+                    <ProgressBar
+                        x:Name="SearchProgressBar"
+                        Maximum="1"
+                        Minimum="0"
+                        Value="0" />
+                    <TextBlock
+                        x:Name="SearchStatusText"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <Grid
+                    Grid.Row="2"
+                    Margin="8,10,8,4"
+                    ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="160" />
+                        <ColumnDefinition Width="260" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock x:Name="SearchAddressHeader" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" />
+                    <TextBlock x:Name="SearchModuleHeader" Grid.Column="1" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" />
+                    <TextBlock x:Name="SearchPreviewHeader" Grid.Column="2" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" />
+                </Grid>
+
+                <ListView
+                    x:Name="SearchResultList"
+                    Grid.Row="3"
+                    DoubleTapped="SearchResultList_DoubleTapped"
+                    SelectionChanged="SearchResultList_SelectionChanged"
+                    SelectionMode="Single">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Height="26" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="260" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    FontFamily="Consolas"
+                                    Text="{Binding AddressText}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Text="{Binding ModuleText}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    FontFamily="Consolas"
+                                    Text="{Binding PreviewText}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

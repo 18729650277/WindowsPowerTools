@@ -1,0 +1,107 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>WindowsPowerTools</RootNamespace>
+    <!-- 版本与版权：会写入 exe 文件属性，需与安装包（.iss）中的版本保持一致 -->
+    <!-- 版本号格式 x.x.xxx：build.ps1 每次构建把第三段自增，reversion.ps1 可手动指定 -->
+    <Version>3.0.102</Version>
+    <Company>BytesThrong</Company>
+    <Product>Windows Power Tools</Product>
+    <AssemblyTitle>Windows Power Tools</AssemblyTitle>
+    <Description>Windows Power Tools</Description>
+    <Copyright>Copyright (C) 2026 BytesThrong. All rights reserved.</Copyright>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 可执行文件图标：同时作为任务栏 / Alt+Tab 图标 -->
+    <ApplicationIcon>Assets\WindowsPowerTools.ico</ApplicationIcon>
+    <Platforms>x86;x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <WinUISDKReferences>false</WinUISDKReferences>
+    <Nullable>enable</Nullable>
+    <!-- 只保留简体中文附属资源，避免发布目录出现大量无用语言文件夹 -->
+    <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>
+    <!-- 原生 7z.dll 由 src\libs\7z.dll 统一提供，避免 SharpSevenZip 再复制一份 -->
+    <ExcludeSevenZipAssemblies>true</ExcludeSevenZipAssemblies>
+    <!-- SkiaSharp 2.80.1（CSharpMath 依赖）有已知安全公告；此处只做本地公式排版，不接受外部图片解码 -->
+    <NoWarn>$(NoWarn);NU1903</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 随程序分发的资源：提示音、激活脚本（无密码压缩包 active）、原生 DLL -->
+    <Content Include="..\src\audio\*.wav" Link="audio\%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\src\data\active" Link="data\active">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\src\libs\AntiCapture.dll" Link="libs\AntiCapture.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- 7z.dll 必须放在 x64\ 下：SevenZipExtractor 在该位置查找原生库 -->
+    <Content Include="..\src\libs\7z.dll" Link="x64\7z.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'Debug' and Exists('..\WindowsPowerToolsDriver\bin\x64\Debug\WindowsPowerToolsDriver.sys')">
+    <!-- Debug 快速编译：使用 Debug 驱动（内含进程管理与文件保护微过滤器） -->
+    <Content Include="..\WindowsPowerToolsDriver\bin\x64\Debug\WindowsPowerToolsDriver.sys" Link="driver\WindowsPowerToolsDriver.sys">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' != 'Debug' and Exists('..\WindowsPowerToolsDriver\bin\x64\Release\WindowsPowerToolsDriver.sys')">
+    <!-- 已编译的驱动：仅在设置中开启「启动时自动加载驱动」且高级模式开启时随程序启动加载；其余情况按需由界面确认加载 -->
+    <Content Include="..\WindowsPowerToolsDriver\bin\x64\Release\WindowsPowerToolsDriver.sys" Link="driver\WindowsPowerToolsDriver.sys">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9169" />
+    <PackageReference Include="QRCoder" Version="1.8.0" />
+    <!-- AI 对话的原生渲染：Markdig 解析 Markdown，CSharpMath 把 LaTeX 公式画成位图 -->
+    <PackageReference Include="Markdig" Version="0.45.0" />
+    <PackageReference Include="CSharpMath.SkiaSharp" Version="0.5.1" />
+    <!-- 压缩包浏览 / 解压：原生 7z.dll 由 src\libs\7z.dll 提供（输出到 x64\7z.dll） -->
+    <PackageReference Include="SevenZipExtractor" Version="1.0.19" ExcludeAssets="build;buildTransitive" />
+    <PackageReference Include="SharpSevenZip" Version="2.0.130" />
+    <!-- 内存页的 x64 反汇编（纯托管，无原生依赖） -->
+    <PackageReference Include="Iced" Version="1.21.0" />
+  </ItemGroup>
+
+    <!-- Publish Properties -->
+  <PropertyGroup>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
+    <!-- 不裁剪程序集：裁剪（PublishTrimmed）会移除 WinUI 依赖的反射成员，导致发布版闪退，且发布目录只剩最少文件 -->
+    <PublishTrimmed Condition="'$(Configuration)' == 'Debug'">False</PublishTrimmed>
+    <PublishTrimmed Condition="'$(Configuration)' != 'Debug'">False</PublishTrimmed>
+  </PropertyGroup>
+
+  <!--
+    免安装发布（WindowsPackageType=None）时，.NET SDK 的 publish 流程只会复制 Windows App SDK
+    自带的 PRI，不会复制本项目生成的 PRI 资源索引文件（$(TargetName).pri），
+    导致程序启动时 XAML 解析失败并立即闪退（异常码 0xc000027b / E_FAIL）。
+    这里在发布完成后把项目 PRI 补进发布目录。
+  -->
+  <Target Name="CopyProjectPriToPublishDir" AfterTargets="Publish" Condition="'$(PublishDir)' != ''">
+    <ItemGroup>
+      <_ProjectPriFilesToPublish Include="$(TargetDir)$(TargetName).pri" Condition="Exists('$(TargetDir)$(TargetName).pri')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ProjectPriFilesToPublish)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="'@(_ProjectPriFilesToPublish)' != ''" />
+  </Target>
+</Project>

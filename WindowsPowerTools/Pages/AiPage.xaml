@@ -1,0 +1,622 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WindowsPowerTools.Pages.AiPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:WindowsPowerTools.Pages"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <!-- 思考开关：打开时显示为蓝色按钮，关闭时为默认外观 -->
+        <Style x:Key="ThinkingToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid>
+                            <Border
+                                x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}" />
+                            <ContentPresenter
+                                x:Name="Presenter"
+                                Padding="{TemplateBinding Padding}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Foreground="{TemplateBinding Foreground}" />
+
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Opacity" Value="0.9" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Opacity" Value="0.8" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="Root.Opacity" Value="0.4" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 思考开关的打开 / 关闭外观：直接换样式，避免模板里的状态切换在某些时机不生效 -->
+        <Style
+            x:Key="ThinkingToggleOffStyle"
+            TargetType="ToggleButton"
+            BasedOn="{StaticResource ThinkingToggleStyle}" />
+
+        <Style
+            x:Key="ThinkingToggleOnStyle"
+            TargetType="ToggleButton"
+            BasedOn="{StaticResource ThinkingToggleStyle}">
+            <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+            <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+        </Style>
+
+        <!-- 用户气泡：靠右 -->
+        <Style x:Key="AiUserBubbleStyle" TargetType="Border">
+            <Setter Property="MaxWidth" Value="720" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+        </Style>
+
+        <!-- 助手气泡：靠左 -->
+        <Style x:Key="AiAssistantBubbleStyle" TargetType="Border">
+            <Setter Property="MaxWidth" Value="720" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+        </Style>
+
+        <Style x:Key="AiHintTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="AiThinkTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="IsTextSelectionEnabled" Value="True" />
+        </Style>
+
+        <!-- 附件卡片：图片为缩略图，下方为文件名；文本附件用图标占位 -->
+        <DataTemplate x:Key="AiAttachmentCardTemplate" x:DataType="local:AttachmentItem">
+            <Border
+                Width="104"
+                Padding="6"
+                CornerRadius="10"
+                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                <StackPanel Spacing="4">
+                    <Grid Height="68">
+                        <Border
+                            CornerRadius="6"
+                            Background="{ThemeResource ControlFillColorTertiaryBrush}">
+                            <Grid>
+                                <FontIcon
+                                    Glyph="{x:Bind Glyph}"
+                                    FontSize="22"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Visibility="{x:Bind GlyphVisibility}" />
+                                <Image
+                                    Source="{x:Bind Thumbnail}"
+                                    Stretch="UniformToFill"
+                                    Visibility="{x:Bind ThumbnailVisibility}" />
+                            </Grid>
+                        </Border>
+                        <Button
+                            Width="20"
+                            Height="20"
+                            Padding="0"
+                            MinWidth="0"
+                            MinHeight="0"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            BorderThickness="0"
+                            Click="AttachmentRemove_Click"
+                            Tag="{x:Bind}"
+                            Visibility="{x:Bind RemoveVisibility}">
+                            <FontIcon Glyph="&#xE711;" FontSize="8" />
+                        </Button>
+                    </Grid>
+                    <TextBlock
+                        Text="{x:Bind Name}"
+                        FontSize="11"
+                        MaxLines="1"
+                        TextAlignment="Center"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{x:Bind Name}" />
+                    <HyperlinkButton
+                        Content="{x:Bind RestoreTextLabel}"
+                        FontSize="11"
+                        Padding="0"
+                        MinWidth="0"
+                        MinHeight="0"
+                        HorizontalAlignment="Center"
+                        Click="AttachmentRestoreText_Click"
+                        Tag="{x:Bind}"
+                        Visibility="{x:Bind RestoreTextVisibility}" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Page.Resources>
+
+    <Grid
+        Padding="32,8,32,20"
+        RowSpacing="16"
+        AllowDrop="True"
+        DragOver="RootGrid_DragOver"
+        Drop="RootGrid_Drop"
+        KeyDown="RootGrid_KeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 页头：左侧竖排「新建对话 / 历史记录」+ 标题，右上角「AI 单词」入口 -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 新建对话 / 历史记录（竖向排列） -->
+            <StackPanel
+                Grid.Column="0"
+                VerticalAlignment="Top"
+                Spacing="4">
+                <Button
+                    x:Name="NewChatButton"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    MinWidth="0"
+                    MinHeight="0"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="NewChatButton_Click">
+                    <FontIcon Glyph="&#xE710;" FontSize="12" />
+                </Button>
+
+                <Button
+                    x:Name="HistoryButton"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    MinWidth="0"
+                    MinHeight="0"
+                    Background="Transparent"
+                    BorderThickness="0">
+                    <FontIcon Glyph="&#xE81C;" FontSize="14" />
+                    <Button.Flyout>
+                        <Flyout
+                            x:Name="HistoryFlyout"
+                            Placement="BottomEdgeAlignedLeft"
+                            Opening="HistoryFlyout_Opening">
+                            <StackPanel Width="360" Spacing="8">
+                                <TextBlock x:Name="HistoryTitleText" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                <ScrollViewer
+                                    MaxHeight="360"
+                                    HorizontalScrollBarVisibility="Disabled"
+                                    VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="HistoryListPanel" Spacing="2" />
+                                </ScrollViewer>
+                                <TextBlock
+                                    x:Name="HistoryEmptyText"
+                                    Visibility="Collapsed"
+                                    Style="{ThemeResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock x:Name="TitleText" Style="{ThemeResource TitleTextBlockStyle}" />
+            </StackPanel>
+
+            <StackPanel
+                Grid.Column="2"
+                Orientation="Horizontal"
+                Spacing="8"
+                VerticalAlignment="Top">
+                <!-- 对话模式：问答 / Agent（询问批准）/ Agent（完全批准） -->
+                <ComboBox
+                    x:Name="AiModeComboBox"
+                    MinWidth="190"
+                    VerticalAlignment="Center"
+                    SelectionChanged="AiModeComboBox_SelectionChanged">
+                    <ComboBoxItem x:Name="AiModeQaItem" />
+                    <ComboBoxItem x:Name="AiModeAgentAskItem" />
+                    <ComboBoxItem x:Name="AiModeAgentAutoItem" />
+                </ComboBox>
+
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <Button
+                        x:Name="AiWordButton"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="AiWordButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE8BD;" FontSize="14" />
+                            <TextBlock x:Name="AiWordButtonText" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel
+                        Orientation="Horizontal"
+                        Spacing="2"
+                        HorizontalAlignment="Center">
+                        <TextBlock
+                            x:Name="AiBalanceText"
+                            VerticalAlignment="Center"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextTrimming="CharacterEllipsis" />
+                        <Button
+                            x:Name="RefreshBalanceButton"
+                            Width="18"
+                            Height="18"
+                            MinWidth="0"
+                            MinHeight="0"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Opacity="0.65"
+                            Click="RefreshBalanceButton_Click">
+                            <FontIcon Glyph="&#xE72C;" FontSize="10" />
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- AI 配置：API KEY / 全局唤醒 / 上下文上限（位于「AI 单词」按钮右侧） -->
+                <Button
+                    x:Name="AiConfigButton"
+                    MinWidth="0"
+                    VerticalAlignment="Center"
+                    Background="Transparent"
+                    BorderThickness="0">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    <Button.Flyout>
+                        <Flyout x:Name="AiConfigFlyout" Placement="BottomEdgeAlignedRight">
+                            <StackPanel Width="320" Spacing="12">
+                                <TextBlock x:Name="ConfigTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+
+                                <!-- 请求地址：OpenAI 格式接口 -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock x:Name="ApiBaseUrlTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="ApiBaseUrlDescription"
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBox
+                                            x:Name="ApiBaseUrlBox"
+                                            Grid.Column="0" />
+
+                                        <Button
+                                            x:Name="ApiBaseUrlSaveButton"
+                                            Grid.Column="1"
+                                            MinWidth="0"
+                                            Click="ApiBaseUrlSaveButton_Click" />
+                                    </Grid>
+                                    <TextBlock
+                                        x:Name="ApiBaseUrlStatusText"
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <!-- API KEY -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock x:Name="ApiKeyTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="ApiKeyDescription"
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <PasswordBox
+                                            x:Name="ApiKeyBox"
+                                            Grid.Column="0"
+                                            GotFocus="ApiKeyBox_GotFocus"
+                                            PasswordRevealMode="Hidden" />
+
+                                        <Button
+                                            x:Name="ApiKeySaveButton"
+                                            Grid.Column="1"
+                                            MinWidth="0"
+                                            Click="ApiKeySaveButton_Click">
+                                            <Button.ContextFlyout>
+                                                <MenuFlyout>
+                                                    <MenuFlyoutItem
+                                                        x:Name="ImportKeyMenuItem"
+                                                        Click="ImportApiKeyFromFile_Click" />
+                                                </MenuFlyout>
+                                            </Button.ContextFlyout>
+                                        </Button>
+                                    </Grid>
+                                    <TextBlock
+                                        x:Name="ApiKeyStatusText"
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <!-- 快捷键方式 -->
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <CheckBox
+                                        x:Name="WakeHotkeyCheckBox"
+                                        Grid.Column="0"
+                                        MinWidth="0"
+                                        VerticalAlignment="Center"
+                                        Checked="WakeHotkeyCheckBox_Toggled"
+                                        Unchecked="WakeHotkeyCheckBox_Toggled" />
+
+                                    <TextBox
+                                        x:Name="WakeHotkeyBox"
+                                        Grid.Column="1"
+                                        Width="150"
+                                        IsReadOnly="True"
+                                        TextAlignment="Center"
+                                        GotFocus="WakeHotkeyBox_GotFocus"
+                                        LostFocus="WakeHotkeyBox_LostFocus"
+                                        Tapped="WakeHotkeyBox_Tapped" />
+                                </Grid>
+
+                                <!-- 鼠标多击方式 -->
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <CheckBox
+                                        x:Name="WakeMouseCheckBox"
+                                        Grid.Column="0"
+                                        MinWidth="0"
+                                        VerticalAlignment="Center"
+                                        Checked="WakeMouseCheckBox_Toggled"
+                                        Unchecked="WakeMouseCheckBox_Toggled" />
+
+                                    <ComboBox
+                                        x:Name="WakeClickComboBox"
+                                        Grid.Column="1"
+                                        MinWidth="150"
+                                        VerticalAlignment="Center"
+                                        SelectionChanged="WakeClickComboBox_SelectionChanged">
+                                        <ComboBoxItem x:Name="WakeClick4Item" Tag="4" />
+                                        <ComboBoxItem x:Name="WakeClick5Item" Tag="5" />
+                                        <ComboBoxItem x:Name="WakeClick6Item" Tag="6" />
+                                    </ComboBox>
+                                </Grid>
+
+                                <!-- 防误触：鼠标唤醒后 2 秒内无操作、或点击输入框/屏幕键盘之外即关窗 -->
+                                <CheckBox
+                                    x:Name="WakeGuardCheckBox"
+                                    MinWidth="0"
+                                    Checked="WakeGuardCheckBox_Toggled"
+                                    Unchecked="WakeGuardCheckBox_Toggled" />
+
+                                <!-- 上下文上限：超过后自动压缩对话上下文 -->
+                                <StackPanel Spacing="6">
+                                    <TextBlock x:Name="ContextLimitTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="ContextLimitDescription"
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap" />
+                                    <NumberBox
+                                        x:Name="ContextLimitBox"
+                                        Minimum="8192"
+                                        Maximum="1048576"
+                                        SmallChange="1024"
+                                        LargeChange="16384"
+                                        SpinButtonPlacementMode="Compact"
+                                        ValueChanged="ContextLimitBox_ValueChanged" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- 对话区：原生控件渲染 Markdown 与 LaTeX（不使用 WebView） -->
+        <Grid Grid.Row="1">
+            <Border
+                Tag="aiqa"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="4"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <ScrollViewer
+                    x:Name="ChatScroll"
+                    Padding="12"
+                    HorizontalScrollBarVisibility="Disabled"
+                    HorizontalScrollMode="Disabled"
+                    VerticalScrollBarVisibility="Auto"
+                    ViewChanged="ChatScroll_ViewChanged">
+                    <StackPanel x:Name="MessagePanel" Spacing="10" />
+                </ScrollViewer>
+            </Border>
+
+            <!-- 不在底部时出现的「回到底部」按钮（用户向上翻看时出现） -->
+            <Button
+                x:Name="ScrollToBottomButton"
+                Width="34"
+                Height="34"
+                Margin="0,0,20,16"
+                Padding="0"
+                MinWidth="0"
+                MinHeight="0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                Click="ScrollToBottomButton_Click"
+                CornerRadius="17"
+                Visibility="Collapsed">
+                <FontIcon FontSize="12" Glyph="&#xE74B;" />
+            </Button>
+        </Grid>
+
+        <!-- 输入区：修改提示 + 附件条 + 操作栏 -->
+        <Grid Grid.Row="2" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 修改已发送的提问时显示的提示条 -->
+            <StackPanel
+                x:Name="EditHintPanel"
+                Grid.Row="0"
+                Orientation="Horizontal"
+                Spacing="8"
+                Visibility="Collapsed">
+                <TextBlock
+                    x:Name="EditHintText"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button
+                    x:Name="EditCancelButton"
+                    MinWidth="0"
+                    Padding="8,2"
+                    Click="EditCancelButton_Click" />
+            </StackPanel>
+
+            <!-- 已添加的附件 -->
+            <ScrollViewer
+                x:Name="AttachmentScroll"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                HorizontalScrollBarVisibility="Auto"
+                VerticalScrollBarVisibility="Disabled">
+                <ItemsControl
+                    x:Name="AttachmentList"
+                    ItemTemplate="{StaticResource AiAttachmentCardTemplate}"
+                    ItemsSource="{x:Bind Attachments}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="8" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- 左下角：思考开关 + 附件；右侧输入框与发送 -->
+            <Grid Grid.Row="2" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ToggleButton
+                    x:Name="ThinkingButton"
+                    Grid.Column="0"
+                    MinWidth="0"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource ThinkingToggleOffStyle}"
+                    Click="ThinkingButton_Click" />
+
+                <Button
+                    x:Name="AttachButton"
+                    Grid.Column="1"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    MinWidth="0"
+                    MinHeight="0"
+                    VerticalAlignment="Center"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="AttachButton_Click">
+                    <FontIcon Glyph="&#xE710;" FontSize="14" />
+                </Button>
+
+                <TextBox
+                    x:Name="QaInputBox"
+                    Grid.Column="2"
+                    MinHeight="32"
+                    MaxHeight="140"
+                    VerticalAlignment="Bottom"
+                    AcceptsReturn="True"
+                    TextWrapping="Wrap"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                    PreviewKeyDown="QaInputBox_PreviewKeyDown"
+                    Paste="QaInputBox_Paste" />
+
+                <Button
+                    x:Name="QaSendButton"
+                    Grid.Column="3"
+                    MinWidth="88"
+                    VerticalAlignment="Center"
+                    Click="QaSendButton_Click" />
+            </Grid>
+        </Grid>
+    </Grid>
+</Page>

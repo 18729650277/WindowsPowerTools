@@ -1,0 +1,17 @@
+# 构建产物
+[Bb]in/
+[Oo]bj/
+dist/
+.vs/
+*.user
+*.suo
+*.log
+
+# 网站目录不纳入源码仓库
+Website/
+
+# 签名证书与私密文件
+*.pfx
+*.snk
+*.cer
+*.key

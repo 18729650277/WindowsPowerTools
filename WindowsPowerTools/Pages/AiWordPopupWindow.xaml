@@ -1,0 +1,162 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="WindowsPowerTools.Pages.AiWordPopupWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid
+        x:Name="RootGrid"
+        Padding="20,0,20,16"
+        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+        KeyDown="RootGrid_KeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题行：与系统标题栏的关闭按钮同高、垂直居中对齐 -->
+        <Grid x:Name="HeaderGrid" Grid.Row="0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock
+                x:Name="TitleText"
+                Grid.Column="0"
+                Style="{ThemeResource SubtitleTextBlockStyle}"
+                VerticalAlignment="Center" />
+
+            <!-- 转入对话：把当前单词带进 AI 页的聊天里继续问 -->
+            <Button
+                x:Name="TransferChatButton"
+                Grid.Column="1"
+                MinWidth="0"
+                Padding="10,4"
+                VerticalAlignment="Center"
+                Click="TransferChatButton_Click">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE8BD;" FontSize="13" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TransferChatText" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
+        </Grid>
+
+        <!-- 输入行 -->
+        <Grid Grid.Row="1" Margin="0,12,0,0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button
+                x:Name="KeyboardButton"
+                Grid.Column="0"
+                Width="34"
+                Height="34"
+                Padding="0"
+                MinWidth="0"
+                MinHeight="0"
+                VerticalAlignment="Center"
+                Background="Transparent"
+                BorderThickness="0"
+                Click="KeyboardButton_Click">
+                <FontIcon Glyph="&#xE765;" FontSize="16" />
+            </Button>
+
+            <TextBox
+                x:Name="WordInputBox"
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                KeyDown="WordInputBox_KeyDown" />
+
+            <Button
+                x:Name="WordConfirmButton"
+                Grid.Column="2"
+                VerticalAlignment="Center"
+                Click="WordConfirmButton_Click" />
+        </Grid>
+
+        <TextBlock
+            x:Name="StatusText"
+            Grid.Row="2"
+            Margin="0,8,0,0"
+            Style="{ThemeResource CaptionTextBlockStyle}"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            TextWrapping="Wrap" />
+
+        <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- 翻译：上下各占一半空间，无内容时也保持对半分 -->
+            <ScrollViewer
+                Grid.Row="0"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="TranslateSection" Spacing="6">
+                    <!-- 输入词：单词 + 读音 + 词性 -->
+                    <StackPanel
+                        x:Name="HeadwordPanel"
+                        Margin="0,0,0,4"
+                        Orientation="Horizontal"
+                        Spacing="10"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            x:Name="HeadwordText"
+                            FontSize="22"
+                            FontWeight="SemiBold"
+                            IsTextSelectionEnabled="True" />
+                        <TextBlock
+                            x:Name="HeadwordPhoneticText"
+                            VerticalAlignment="Bottom"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            IsTextSelectionEnabled="True" />
+                        <TextBlock
+                            x:Name="HeadwordPosText"
+                            VerticalAlignment="Bottom"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            IsTextSelectionEnabled="True" />
+                    </StackPanel>
+
+                    <TextBlock x:Name="TranslateTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <TextBlock
+                        x:Name="TranslateText"
+                        TextWrapping="Wrap"
+                        IsTextSelectionEnabled="True" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 分割线 -->
+            <Border
+                Grid.Row="1"
+                Height="1"
+                Margin="0,10,0,10"
+                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <!-- 常用用法 -->
+            <ScrollViewer
+                Grid.Row="2"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="UsageSection" Spacing="6">
+                    <TextBlock x:Name="UsageTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                    <TextBlock
+                        x:Name="UsageText"
+                        TextWrapping="Wrap"
+                        IsTextSelectionEnabled="True" />
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

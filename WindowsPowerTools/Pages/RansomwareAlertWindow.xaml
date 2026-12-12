@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="WindowsPowerTools.Pages.RansomwareAlertWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 安全桌面样式：全屏遮罩 + 居中圆角卡片 -->
+    <Grid Background="#CC000000">
+        <Border
+            MaxWidth="620"
+            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="16"
+            Padding="28,24"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center">
+            <StackPanel Spacing="14">
+                <!-- 大字标题：勒索病毒防护 -->
+                <TextBlock
+                    x:Name="TitleText"
+                    FontSize="30"
+                    FontWeight="Bold"
+                    Foreground="#FF4D4F" />
+
+                <TextBlock
+                    x:Name="SuspectText"
+                    FontSize="14"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                <!-- 进程名 (PID) 与发布者：字号稍大 -->
+                <StackPanel Spacing="4">
+                    <TextBlock
+                        x:Name="ProcessNameText"
+                        FontSize="18"
+                        FontWeight="SemiBold"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="PublisherText"
+                        FontSize="14"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- 路径 + 复制按钮 -->
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBox
+                        x:Name="PathBox"
+                        Grid.Column="0"
+                        IsReadOnly="True"
+                        TextWrapping="NoWrap" />
+
+                    <Button
+                        x:Name="CopyButton"
+                        Grid.Column="1"
+                        Width="36"
+                        Height="32"
+                        Padding="0"
+                        MinWidth="0"
+                        Click="CopyButton_Click">
+                        <FontIcon Glyph="&#xE8C8;" FontSize="14" />
+                    </Button>
+                </Grid>
+
+                <TextBlock
+                    x:Name="HintText"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+
+                <!-- 放行 / 拦截：拦截默认选中且为橙色 -->
+                <StackPanel
+                    Orientation="Horizontal"
+                    Spacing="10"
+                    HorizontalAlignment="Right">
+                    <Button
+                        x:Name="AllowButton"
+                        MinWidth="96"
+                        Height="36"
+                        Click="AllowButton_Click" />
+
+                    <Button
+                        x:Name="BlockButton"
+                        MinWidth="96"
+                        Height="36"
+                        Background="#F08A24"
+                        Foreground="White"
+                        BorderThickness="0"
+                        Click="BlockButton_Click" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

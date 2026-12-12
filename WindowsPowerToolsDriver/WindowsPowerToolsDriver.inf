@@ -1,0 +1,62 @@
+; Windows Power Tools 内核驱动安装信息
+; 注意：本文件仅用于手动安装；程序不会自动安装或加载驱动。
+;
+; 安装方式（需自行签名的发布版本，管理员 PowerShell）：
+;   pnputil /add-driver WindowsPowerToolsDriver.inf /install
+; 或把本目录作为「根枚举（ROOT\WindowsPowerTools）」设备手动安装。
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ManufacturerName%
+CatalogFile=WindowsPowerToolsDriver.cat
+DriverVer=11/20/2026,1.0.0.0
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+WindowsPowerToolsDriver.sys = 1,,
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%ManufacturerName%=Wpt,NTamd64
+
+[Wpt.NTamd64]
+%DeviceName%=Wpt_Install, ROOT\WindowsPowerTools
+
+[Wpt_Install]
+CopyFiles=Wpt_CopyFiles
+
+[Wpt_CopyFiles]
+WindowsPowerToolsDriver.sys
+
+[Wpt_Install.Services]
+AddService=WindowsPowerToolsDriver,%SPSVCINST_ASSOCSERVICE%,Wpt_ServiceInstall
+
+[Wpt_ServiceInstall]
+DisplayName=%ServiceName%
+; 文件保护微过滤器与进程管理在同一驱动中：必须按文件系统驱动加载
+ServiceType=2
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WindowsPowerToolsDriver.sys
+AddReg=Wpt_ServiceInstall_AddReg
+
+; 微过滤器实例（Altitude 必须在驱动加载前写入，FltRegisterFilter 才能成功）
+[Wpt_ServiceInstall_AddReg]
+HKR,,SupportedFeatures,0x00010001,3
+HKR,"Instances","DefaultInstance",0x00000000,"WindowsPowerTools Instance"
+HKR,"Instances\WindowsPowerTools Instance",Altitude,0x00000000,"370039"
+HKR,"Instances\WindowsPowerTools Instance",Flags,0x00010001,0
+
+; 本驱动为 WDM 驱动，不再声明 KMDF 版本
+
+[Strings]
+ManufacturerName="Windows Power Tools"
+DeviceName="Windows Power Tools Driver"
+ServiceName="WindowsPowerToolsDriver"
+DiskName="Windows Power Tools Driver Installation Disk"

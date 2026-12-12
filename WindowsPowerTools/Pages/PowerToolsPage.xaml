@@ -1,0 +1,728 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WindowsPowerTools.Pages.PowerToolsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <ScrollViewer
+        Padding="32,8,32,20"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="16">
+            <StackPanel Spacing="4">
+                <TextBlock x:Name="TitleText" Style="{ThemeResource TitleTextBlockStyle}" />
+                <TextBlock x:Name="DescriptionText" Style="{ThemeResource BodyTextBlockStyle}" />
+            </StackPanel>
+
+            <!-- 快捷键置顶窗口：第一行开关，第二行配置快捷键 -->
+            <Border
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <FontIcon
+                            Grid.Column="0"
+                            Glyph="&#xE840;"
+                            FontSize="20"
+                            VerticalAlignment="Center" />
+
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="PinCardTitle" />
+                            <TextBlock
+                                x:Name="PinCardDescription"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <!-- MinWidth=0 与设置页一致：开关紧贴右边 -->
+                        <ToggleSwitch
+                            x:Name="PinToggleSwitch"
+                            Grid.Column="2"
+                            MinWidth="0"
+                            VerticalAlignment="Center"
+                            Toggled="PinToggleSwitch_Toggled" />
+
+                        <!-- 展开 / 收起箭头：默认收起，仅在本卡片可见 -->
+                        <Button
+                            x:Name="PinExpandButton"
+                            Grid.Column="3"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            MinWidth="0"
+                            MinHeight="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            VerticalAlignment="Center"
+                            Click="PinExpandButton_Click">
+                            <FontIcon x:Name="PinExpandIcon" Glyph="&#xE70D;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <!-- 可折叠区域：默认收起 -->
+                    <StackPanel x:Name="PinDetailsPanel" Spacing="14" Visibility="Collapsed">
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            x:Name="HotkeyLabel"
+                            Grid.Column="1"
+                            VerticalAlignment="Center" />
+
+                        <TextBox
+                            x:Name="HotkeyBox"
+                            Grid.Column="2"
+                            Width="200"
+                            IsReadOnly="True"
+                            TextAlignment="Center"
+                            GotFocus="HotkeyBox_GotFocus"
+                            LostFocus="HotkeyBox_LostFocus"
+                            Tapped="HotkeyBox_Tapped" />
+                    </Grid>
+
+                    <!-- 第二种触发方式：鼠标多击（2 秒内 4 / 5 / 6 击） -->
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <CheckBox
+                            x:Name="PinMouseCheckBox"
+                            Grid.Column="0"
+                            MinWidth="0"
+                            VerticalAlignment="Center"
+                            Checked="PinMouseCheckBox_Toggled"
+                            Unchecked="PinMouseCheckBox_Toggled" />
+
+                        <ComboBox
+                            x:Name="PinClickComboBox"
+                            Grid.Column="1"
+                            MinWidth="200"
+                            VerticalAlignment="Center"
+                            SelectionChanged="PinClickComboBox_SelectionChanged">
+                            <ComboBoxItem x:Name="PinClick4Item" Tag="4" />
+                            <ComboBoxItem x:Name="PinClick5Item" Tag="5" />
+                            <ComboBoxItem x:Name="PinClick6Item" Tag="6" />
+                        </ComboBox>
+                    </Grid>
+
+                    <!-- 第三行：置顶提示边框的粗细、圆角与颜色 -->
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            x:Name="BorderLabel"
+                            Grid.Column="1"
+                            VerticalAlignment="Center" />
+
+                        <StackPanel
+                            Grid.Column="2"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center">
+                            <TextBlock x:Name="BorderThicknessLabel" VerticalAlignment="Center" />
+                            <NumberBox
+                                x:Name="BorderThicknessBox"
+                                Width="96"
+                                Minimum="0"
+                                Maximum="32"
+                                SmallChange="1"
+                                SpinButtonPlacementMode="Hidden"
+                                ValueChanged="BorderThicknessBox_ValueChanged" />
+                        </StackPanel>
+
+                        <StackPanel
+                            Grid.Column="3"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center">
+                            <TextBlock x:Name="BorderCornerRadiusLabel" VerticalAlignment="Center" />
+                            <NumberBox
+                                x:Name="BorderCornerRadiusBox"
+                                Width="96"
+                                Minimum="0"
+                                Maximum="32"
+                                SmallChange="1"
+                                SpinButtonPlacementMode="Hidden"
+                                ValueChanged="BorderCornerRadiusBox_ValueChanged" />
+                        </StackPanel>
+
+                        <Button
+                            x:Name="BorderColorButton"
+                            Grid.Column="4"
+                            VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Border
+                                    x:Name="BorderColorSwatch"
+                                    Width="16"
+                                    Height="16"
+                                    CornerRadius="3"
+                                    BorderThickness="1"
+                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" />
+                                <TextBlock x:Name="BorderColorText" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <Flyout>
+                                    <ColorPicker
+                                        x:Name="BorderColorPicker"
+                                        IsAlphaEnabled="False"
+                                        ColorChanged="BorderColorPicker_ColorChanged" />
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
+
+                    <!-- 第四行：置顶提示音开关 -->
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <CheckBox
+                            x:Name="PinSoundCheckBox"
+                            Grid.Column="1"
+                            MinWidth="0"
+                            Checked="PinSoundCheckBox_Toggled"
+                            Unchecked="PinSoundCheckBox_Toggled" />
+                    </Grid>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 窗口反捕获：开关 + 快捷键 / 边框 / 提示音配置（不支持加入快捷栏） -->
+            <Border
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <FontIcon
+                            Grid.Column="0"
+                            Glyph="&#xE72E;"
+                            FontSize="20"
+                            VerticalAlignment="Center" />
+
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="AntiCaptureCardTitle" />
+                            <TextBlock
+                                x:Name="AntiCaptureCardDescription"
+                                Style="{ThemeResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <ToggleSwitch
+                            x:Name="AntiCaptureToggleSwitch"
+                            Grid.Column="2"
+                            MinWidth="0"
+                            VerticalAlignment="Center"
+                            Toggled="AntiCaptureToggleSwitch_Toggled" />
+
+                        <Button
+                            x:Name="AntiCaptureExpandButton"
+                            Grid.Column="3"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            MinWidth="0"
+                            MinHeight="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            VerticalAlignment="Center"
+                            Click="AntiCaptureExpandButton_Click">
+                            <FontIcon x:Name="AntiCaptureExpandIcon" Glyph="&#xE70D;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <!-- 可折叠区域：默认收起 -->
+                    <StackPanel x:Name="AntiCaptureDetailsPanel" Spacing="14" Visibility="Collapsed">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock
+                                x:Name="AntiCaptureHotkeyLabel"
+                                Grid.Column="1"
+                                VerticalAlignment="Center" />
+
+                            <TextBox
+                                x:Name="AntiCaptureHotkeyBox"
+                                Grid.Column="2"
+                                Width="200"
+                                IsReadOnly="True"
+                                TextAlignment="Center"
+                                GotFocus="AntiCaptureHotkeyBox_GotFocus"
+                                LostFocus="AntiCaptureHotkeyBox_LostFocus"
+                                Tapped="AntiCaptureHotkeyBox_Tapped" />
+                        </Grid>
+
+                        <!-- 第二种触发方式：鼠标多击（2 秒内 4 / 5 / 6 击） -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <CheckBox
+                                x:Name="AntiCaptureMouseCheckBox"
+                                Grid.Column="0"
+                                MinWidth="0"
+                                VerticalAlignment="Center"
+                                Checked="AntiCaptureMouseCheckBox_Toggled"
+                                Unchecked="AntiCaptureMouseCheckBox_Toggled" />
+
+                            <ComboBox
+                                x:Name="AntiCaptureClickComboBox"
+                                Grid.Column="1"
+                                MinWidth="200"
+                                VerticalAlignment="Center"
+                                SelectionChanged="AntiCaptureClickComboBox_SelectionChanged">
+                                <ComboBoxItem x:Name="AntiCaptureClick4Item" Tag="4" />
+                                <ComboBoxItem x:Name="AntiCaptureClick5Item" Tag="5" />
+                                <ComboBoxItem x:Name="AntiCaptureClick6Item" Tag="6" />
+                            </ComboBox>
+                        </Grid>
+
+                        <!-- 边框粗细、圆角与颜色 -->
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock
+                                x:Name="AntiCaptureBorderLabel"
+                                Grid.Column="1"
+                                VerticalAlignment="Center" />
+
+                            <StackPanel
+                                Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Center">
+                                <TextBlock x:Name="AntiCaptureThicknessLabel" VerticalAlignment="Center" />
+                                <NumberBox
+                                    x:Name="AntiCaptureThicknessBox"
+                                    Width="96"
+                                    Minimum="0"
+                                    Maximum="32"
+                                    SmallChange="1"
+                                    SpinButtonPlacementMode="Hidden"
+                                    ValueChanged="AntiCaptureThicknessBox_ValueChanged" />
+                            </StackPanel>
+
+                            <StackPanel
+                                Grid.Column="3"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Center">
+                                <TextBlock x:Name="AntiCaptureCornerRadiusLabel" VerticalAlignment="Center" />
+                                <NumberBox
+                                    x:Name="AntiCaptureCornerRadiusBox"
+                                    Width="96"
+                                    Minimum="0"
+                                    Maximum="32"
+                                    SmallChange="1"
+                                    SpinButtonPlacementMode="Hidden"
+                                    ValueChanged="AntiCaptureCornerRadiusBox_ValueChanged" />
+                            </StackPanel>
+
+                            <Button
+                                x:Name="AntiCaptureColorButton"
+                                Grid.Column="4"
+                                VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Border
+                                        x:Name="AntiCaptureColorSwatch"
+                                        Width="16"
+                                        Height="16"
+                                        CornerRadius="3"
+                                        BorderThickness="1"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" />
+                                    <TextBlock x:Name="AntiCaptureColorText" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <Flyout>
+                                        <ColorPicker
+                                            x:Name="AntiCaptureColorPicker"
+                                            IsAlphaEnabled="False"
+                                            ColorChanged="AntiCaptureColorPicker_ColorChanged" />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </Grid>
+
+                        <!-- 提示音开关 -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <CheckBox
+                                x:Name="AntiCaptureSoundCheckBox"
+                                Grid.Column="1"
+                                MinWidth="0"
+                                Checked="AntiCaptureSoundCheckBox_Toggled"
+                                Unchecked="AntiCaptureSoundCheckBox_Toggled" />
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 卡死窗口强制关闭：2 秒内连按两次 Alt + F4 -->
+            <Border
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE711;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="KillHungCardTitle" />
+                        <TextBlock
+                            x:Name="KillHungCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <ToggleSwitch
+                        x:Name="KillHungToggleSwitch"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Toggled="KillHungToggleSwitch_Toggled" />
+                </Grid>
+            </Border>
+
+            <!-- 文件右键强制删除：内核先尝试常规删除，失败再关闭占用句柄并绕过 Minifilter -->
+            <Border
+                x:Name="ForceDeleteCard"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE74D;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="ForceDeleteCardTitle" />
+                        <TextBlock
+                            x:Name="ForceDeleteCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <ToggleSwitch
+                        x:Name="ForceDeleteToggleSwitch"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Toggled="ForceDeleteToggleSwitch_Toggled" />
+                </Grid>
+            </Border>
+
+            <!-- 勒索病毒防护：诱饵文件监控（需要内核驱动，仅高级模式显示） -->
+            <Border
+                x:Name="RansomwareCard"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                Visibility="Collapsed">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE83D;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="RansomwareCardTitle" />
+                        <TextBlock
+                            x:Name="RansomwareCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <ToggleSwitch
+                        x:Name="RansomwareToggleSwitch"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Toggled="RansomwareToggleSwitch_Toggled" />
+                </Grid>
+            </Border>
+
+            <!-- GitHub 修复：刷新 DNS 并重试访问；Release 下载链接生成加速地址 -->
+            <Border
+                Tag="dns"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE774;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="DnsCardTitle" />
+                        <TextBlock
+                            x:Name="DnsCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="DnsOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="DnsOpenButton_Click" />
+                </Grid>
+            </Border>
+
+            <!-- 二维码工具：点击打开对话框，填写参数后生成二维码 -->
+            <Border
+                Tag="qr"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE71B;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="QrCardTitle" />
+                        <TextBlock
+                            x:Name="QrCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="QrOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="QrOpenButton_Click" />
+                </Grid>
+            </Border>
+
+            <!-- 隐藏/显示系统设备：列出 Enum\USB 下的设备，可切换是否可见 -->
+            <Border
+                Tag="devices"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE772;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="DevicesCardTitle" />
+                        <TextBlock
+                            x:Name="DevicesCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="DevicesOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="DevicesOpenButton_Click" />
+                </Grid>
+            </Border>
+
+            <!-- 激活 Windows：用 include 里的脚本后台激活并实时显示输出 -->
+            <Border
+                Tag="activation"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE192;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="ActivationCardTitle" />
+                        <TextBlock
+                            x:Name="ActivationCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="ActivationOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="ActivationOpenButton_Click" />
+                </Grid>
+            </Border>
+
+            <!-- PNG 转 ICO：生成多尺寸图标，可把白色 / 黑色背景置为透明 -->
+            <Border
+                Tag="pngico"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE91B;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="PngIcoCardTitle" />
+                        <TextBlock
+                            x:Name="PngIcoCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="PngIcoOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="PngIcoOpenButton_Click" />
+                </Grid>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

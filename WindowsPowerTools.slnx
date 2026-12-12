@@ -1,0 +1,16 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="WindowsPowerTools/WindowsPowerTools.csproj">
+    <Platform Solution="*|ARM64" Project="ARM64" />
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="*|x86" Project="x86" />
+  </Project>
+  <!-- 窗口反捕获的注入 DLL（产物输出到 include\AntiCapture.dll） -->
+  <Project Path="AntiCapture/AntiCapture.vcxproj" Id="4c1f0d62-5f1b-4e2c-9b77-3b9a0f1c2d34" />
+  <!-- 内核驱动（KMDF，x64）：进程管理 + 文件保护微过滤器，仅提供工程与驱动包，程序不会自动安装或加载 -->
+  <Project Path="WindowsPowerToolsDriver/WindowsPowerToolsDriver.vcxproj" Id="a7c3b9e4-2d6f-4b81-9e5a-6f0c1d2b3a47" />
+</Solution>

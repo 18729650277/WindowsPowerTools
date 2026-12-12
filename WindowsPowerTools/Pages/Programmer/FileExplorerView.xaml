@@ -1,0 +1,330 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="WindowsPowerTools.Pages.Programmer.FileExplorerView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:WindowsPowerTools.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 路径栏：后退 / 上级 / 路径 / 前往 / 刷新 -->
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button
+                x:Name="BackButton"
+                Grid.Column="0"
+                Height="32"
+                Padding="10,0"
+                Click="BackButton_Click">
+                <FontIcon Glyph="&#xE72B;" FontSize="13" VerticalAlignment="Center" />
+            </Button>
+
+            <Button
+                x:Name="UpButton"
+                Grid.Column="1"
+                Height="32"
+                Padding="10,0"
+                Click="UpButton_Click">
+                <FontIcon Glyph="&#xE74A;" FontSize="13" VerticalAlignment="Center" />
+            </Button>
+
+            <TextBox
+                x:Name="PathBox"
+                Grid.Column="2"
+                Height="32"
+                VerticalAlignment="Center"
+                KeyDown="PathBox_KeyDown" />
+
+            <Button
+                x:Name="GoButton"
+                Grid.Column="3"
+                Height="32"
+                Padding="14,0"
+                Click="GoButton_Click" />
+
+            <Button
+                x:Name="RefreshButton"
+                Grid.Column="4"
+                Height="32"
+                Padding="10,0"
+                Click="RefreshButton_Click">
+                <FontIcon Glyph="&#xE72C;" FontSize="13" VerticalAlignment="Center" />
+            </Button>
+
+            <!-- Ctrl+F 打开：搜索当前文件夹 -->
+            <TextBox
+                x:Name="SearchBox"
+                Grid.Column="5"
+                Width="200"
+                Height="32"
+                VerticalAlignment="Center"
+                Visibility="Collapsed"
+                TextChanged="SearchBox_TextChanged"
+                KeyDown="SearchBox_KeyDown"
+                LostFocus="SearchBox_LostFocus" />
+
+            <!-- 驱动保护内容：悬停 / 点击查看受保护的文件与文件夹 -->
+            <Button
+                x:Name="DriverProtectInfoButton"
+                Grid.Column="6"
+                Width="32"
+                Height="32"
+                Padding="0"
+                VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE946;" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+        </Grid>
+
+        <!-- 操作栏：复制 / 剪切 / 粘贴 / 删除 / 新建 / 保护 / 停止 + 剪贴方式 -->
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Grid Grid.Column="0">
+                <Button
+                    x:Name="CopyButton"
+                    Height="32"
+                    Padding="12,0"
+                    Click="CopyButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8C8;" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CopyText" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Border
+                    x:Name="CopyKernelBadge"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,-6,-6,0"
+                    Padding="4,1"
+                    CornerRadius="3"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="CopyKernelBadgeText"
+                        FontSize="9"
+                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+            </Grid>
+
+            <Grid Grid.Column="1">
+                <Button
+                    x:Name="CutButton"
+                    Height="32"
+                    Padding="12,0"
+                    Click="CutButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8C6;" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CutText" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Border
+                    x:Name="CutKernelBadge"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,-6,-6,0"
+                    Padding="4,1"
+                    CornerRadius="3"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="CutKernelBadgeText"
+                        FontSize="9"
+                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+            </Grid>
+
+            <Grid Grid.Column="2">
+                <Button
+                    x:Name="PasteButton"
+                    Height="32"
+                    Padding="12,0"
+                    Click="PasteButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE77F;" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock x:Name="PasteText" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Border
+                    x:Name="PasteKernelBadge"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,-6,-6,0"
+                    Padding="4,1"
+                    CornerRadius="3"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="PasteKernelBadgeText"
+                        FontSize="9"
+                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+            </Grid>
+
+            <Grid Grid.Column="3">
+                <Button
+                    x:Name="DeleteButton"
+                    Height="32"
+                    Padding="12,0"
+                    Click="DeleteButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE74D;" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock x:Name="DeleteText" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <!-- 按住 Ctrl 时出现：此时点击删除由内核驱动强制删除 -->
+                <Border
+                    x:Name="DeleteKernelBadge"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,-6,-6,0"
+                    Padding="4,1"
+                    CornerRadius="3"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="DeleteKernelBadgeText"
+                        FontSize="9"
+                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+            </Grid>
+
+            <Grid Grid.Column="4">
+                <Button
+                    x:Name="NewButton"
+                    Height="32"
+                    Padding="12,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE710;" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock x:Name="NewText" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                            <MenuFlyoutItem
+                                x:Name="NewFolderItem"
+                                Click="NewFolder_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE8F4;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem
+                                x:Name="NewFileItem"
+                                Click="NewFile_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE7C3;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+
+                <!-- 按住 Ctrl 时出现：此时新建由内核驱动完成 -->
+                <Border
+                    x:Name="NewKernelBadge"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,-6,-6,0"
+                    Padding="4,1"
+                    CornerRadius="3"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="NewKernelBadgeText"
+                        FontSize="9"
+                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+            </Grid>
+
+            <TextBlock
+                x:Name="StatusText"
+                Grid.Column="6"
+                VerticalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                TextTrimming="CharacterEllipsis" />
+
+            <TextBlock
+                x:Name="CutModeLabel"
+                Grid.Column="7"
+                VerticalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{ThemeResource CaptionTextBlockStyle}" />
+
+            <ComboBox
+                x:Name="CutModeCombo"
+                Grid.Column="8"
+                Width="132"
+                Height="32"
+                VerticalAlignment="Center"
+                SelectionChanged="CutModeCombo_SelectionChanged">
+                <ComboBoxItem x:Name="CutModeMoveItem" />
+                <ComboBoxItem x:Name="CutModeCopyDeleteItem" />
+            </ComboBox>
+
+            <Button
+                x:Name="ProtectButton"
+                Grid.Column="5"
+                Height="32"
+                Padding="12,0">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE72E;" FontSize="13" VerticalAlignment="Center" />
+                    <TextBlock x:Name="ProtectText" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                        <MenuFlyoutItem x:Name="ProtectSelectedItem" Click="ProtectSelected_Click" />
+                        <MenuFlyoutItem x:Name="UnprotectSelectedItem" Click="UnprotectSelected_Click" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="ClearProtectionItem" Click="ClearProtection_Click" />
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+
+        <controls:ColumnListView x:Name="FileTable" Grid.Row="2" />
+
+        <TextBlock
+            x:Name="EmptyText"
+            Grid.Row="2"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            IsHitTestVisible="False"
+            Visibility="Collapsed"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+    </Grid>
+</UserControl>

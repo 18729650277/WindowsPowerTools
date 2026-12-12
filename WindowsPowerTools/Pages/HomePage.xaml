@@ -1,0 +1,208 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="WindowsPowerTools.Pages.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:services="using:WindowsPowerTools.Services"
+    mc:Ignorable="d">
+
+    <ScrollViewer
+        Padding="32,8,32,20"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="16">
+            <StackPanel Spacing="8">
+                <TextBlock x:Name="TitleText" Style="{ThemeResource TitleTextBlockStyle}" />
+                <TextBlock
+                    x:Name="DescriptionText"
+                    Style="{ThemeResource BodyTextBlockStyle}" />
+            </StackPanel>
+
+            <!-- 快捷栏：在任意功能卡片上右键可添加，在快捷栏项目上右键可移除；项目为 1:1 正方形 -->
+            <StackPanel x:Name="QuickBarSection" Spacing="8" Visibility="Collapsed">
+                <TextBlock x:Name="QuickBarTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+
+                <!-- 用 ListView 自带的拖动排序（CanReorderItems），比自建拖放可靠 -->
+                <ListView
+                    x:Name="QuickBarList"
+                    SelectionMode="None"
+                    IsItemClickEnabled="True"
+                    ItemClick="QuickBarTile_ItemClick"
+                    CanDragItems="True"
+                    CanReorderItems="True"
+                    AllowDrop="True"
+                    IsSwipeEnabled="False"
+                    DragItemsCompleted="QuickBarList_DragItemsCompleted">
+                    <ListView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsStackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListView.ItemsPanel>
+
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0,0,8,0" />
+                            <Setter Property="MinWidth" Value="0" />
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="services:SearchKeyword">
+                            <Border
+                                Width="96"
+                                Height="96"
+                                Padding="8"
+                                Tag="{x:Bind Id}"
+                                CornerRadius="14"
+                                RightTapped="QuickBarTile_RightTapped"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <StackPanel
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Spacing="6">
+                                    <FontIcon
+                                        HorizontalAlignment="Center"
+                                        FontSize="22"
+                                        Glyph="{x:Bind Glyph}" />
+                                    <TextBlock
+                                        MaxLines="2"
+                                        Style="{ThemeResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Name}"
+                                        TextAlignment="Center"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </StackPanel>
+
+            <!-- 启动项管理：调起任务管理器「启动」页 -->
+            <Border
+                Tag="startup"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE768;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="StartupCardTitle" />
+                        <TextBlock
+                            x:Name="StartupCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="StartupOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="StartupOpenButton_Click" />
+                </Grid>
+            </Border>
+
+            <!-- 设置账户密码 -->
+            <Border
+                Tag="account"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE72E;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="AccountCardTitle" />
+                        <TextBlock
+                            x:Name="AccountCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="AccountOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="AccountOpenButton_Click" />
+                </Grid>
+            </Border>
+
+            <!-- BCD 设置（高级）：查询并修改启动配置数据 -->
+            <Border
+                Tag="bcd"
+                RightTapped="FeatureCard_RightTapped"
+                Padding="16,14"
+                CornerRadius="14"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon
+                        Grid.Column="0"
+                        Glyph="&#xE713;"
+                        FontSize="20"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="BcdCardTitle" />
+                        <TextBlock
+                            x:Name="BcdCardDescription"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        x:Name="BcdOpenButton"
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        Click="BcdOpenButton_Click" />
+                </Grid>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
