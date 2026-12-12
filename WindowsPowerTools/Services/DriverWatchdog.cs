@@ -470,6 +470,19 @@ namespace WindowsPowerTools.Services
 
                     case ExitProcessDebugEvent:
                         exitCode = (int)debugEvent.ExitCode;
+
+                        // CLR 内部致命错误（如 0x80131506 / COR_E_EXECUTIONENGINE）不会以
+                        // 可捕获的异常形式抛出，而是由运行时直接调用 TerminateProcess，
+                        // 调试器收不到任何异常事件。此时进程被调试器暂停在退出事件上，
+                        // 是唯一还能读到完整内存现场的时机，必须在放行退出前补写转储。
+                        if (exitCode != 0 && !dumped)
+                        {
+                            AppLog.Operation(
+                                $"看门狗：主程序以 0x{exitCode:X8} 退出且未收到异常事件，在退出前补写崩溃转储");
+                            WriteCrashDump(target.Id, debugEvent.ThreadId);
+                            dumped = true;
+                        }
+
                         break;
                 }
 
