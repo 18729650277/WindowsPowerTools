@@ -1,0 +1,97 @@
+Windows Power Tools
+Copyright 2026 BytesThrong
+
+This product includes third-party software components. The following notices
+apply to those components. Each component remains the property of its
+respective copyright holder and is used under the terms of its license.
+
+--------------------------------------------------------------------------------
+7-Zip (7z.dll) 26.06
+--------------------------------------------------------------------------------
+Copyright (C) 1999-2026 Igor Pavlov
+Project : https://www.7-zip.org/
+License : GNU Lesser General Public License v2.1 (LGPL-2.1) with the unRAR
+          restriction
+Notes   : 7z.dll is distributed as a separate native library (x64\7z.dll)
+          and loaded dynamically at runtime. The unRAR restriction applies to
+          the RAR decompression code.
+Full text: https://www.7-zip.org/license.txt
+
+--------------------------------------------------------------------------------
+SharpSevenZip 2.0.130
+--------------------------------------------------------------------------------
+Copyright (C) Markovtsev Vadim 2009, 2010; Jeremy Ansel 2024
+Project : https://github.com/JeremyAnsel/SharpSevenZip
+License : GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later)
+Notes   : Used as a separate managed assembly. Because it is dynamically
+          linked, users may replace it with a compatible version.
+Full text: https://www.gnu.org/licenses/lgpl-3.0.html
+
+--------------------------------------------------------------------------------
+SevenZipExtractor 1.0.19
+--------------------------------------------------------------------------------
+Authors : Eugene Sichkar, Alexander Selishchev, @matortheeternal, Hajin Jang,
+          Artem Tarasov, Jose Pineiro, Raphael Stoeckli, Wojciech Nagorski
+Project : https://github.com/adoconnection/SevenZipExtractor
+License : MIT License
+
+--------------------------------------------------------------------------------
+QRCoder 1.8.0
+--------------------------------------------------------------------------------
+Project : https://github.com/codebude/QRCoder
+License : MIT License
+
+--------------------------------------------------------------------------------
+Markdig 0.45.0
+--------------------------------------------------------------------------------
+Copyright (c) Alexandre Mutel
+Project : https://github.com/xoofx/markdig
+License : BSD 2-Clause License
+
+--------------------------------------------------------------------------------
+CSharpMath 0.5.1
+(CSharpMath, CSharpMath.Editor, CSharpMath.Rendering, CSharpMath.SkiaSharp)
+--------------------------------------------------------------------------------
+Project : https://github.com/verybadcat/CSharpMath
+License : MIT License
+
+--------------------------------------------------------------------------------
+SkiaSharp 2.80.1
+--------------------------------------------------------------------------------
+Copyright (c) Microsoft Corporation
+Project : https://github.com/mono/SkiaSharp
+License : MIT License
+
+--------------------------------------------------------------------------------
+Iced 1.21.0
+--------------------------------------------------------------------------------
+Project : https://github.com/icedland/iced
+License : MIT License
+
+--------------------------------------------------------------------------------
+Microsoft Windows App SDK 1.8
+--------------------------------------------------------------------------------
+Copyright (c) Microsoft Corporation
+Project : https://github.com/microsoft/WindowsAppSDK
+License : MIT License
+
+--------------------------------------------------------------------------------
+.NET Runtime 8
+--------------------------------------------------------------------------------
+Copyright (c) .NET Foundation and Contributors
+Project : https://github.com/dotnet/runtime
+License : MIT License
+
+--------------------------------------------------------------------------------
+Inno Setup Simplified Chinese Language File
+--------------------------------------------------------------------------------
+Project : https://jrsoftware.org/isinfo.php
+License : Inno Setup License
+Notes   : Used only when building the installer (installer\ChineseSimplified.isl);
+          it is not part of the distributed application binaries.
+
+--------------------------------------------------------------------------------
+AntiCapture.dll
+--------------------------------------------------------------------------------
+AntiCapture is part of Windows Power Tools and is licensed under the
+Apache License 2.0 (see LICENSE).
