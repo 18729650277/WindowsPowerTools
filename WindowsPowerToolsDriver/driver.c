@@ -1,4 +1,4 @@
-﻿// Windows Power Tools 内核驱动（KMDF）
+// Windows Power Tools 内核驱动（KMDF）
 //
 // 设计原则（务必保持）：
 //   1. 只做设备对象 + IOCTL 通信：不挂钩子、不注册进程/线程通知、不使用动态线程；
@@ -80,6 +80,10 @@ MmCopyVirtualMemory(
 #define IOCTL_WPT_RW_CLEAR_BAITS    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x824, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_WPT_RW_POLL           CTL_CODE(FILE_DEVICE_UNKNOWN, 0x825, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_WPT_RW_RELEASE        CTL_CODE(FILE_DEVICE_UNKNOWN, 0x826, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_WPT_SCAN_MEMORY       CTL_CODE(FILE_DEVICE_UNKNOWN, 0x827, METHOD_BUFFERED, FILE_ANY_ACCESS)
+// 文件保护「内核霸占」：驱动以受限共享模式常驻持有句柄 / 释放
+#define IOCTL_WPT_FILE_OCCUPY       CTL_CODE(FILE_DEVICE_UNKNOWN, 0x828, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_WPT_FILE_RELEASE      CTL_CODE(FILE_DEVICE_UNKNOWN, 0x829, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 // 驱动版本：高 16 位主版本，低 16 位次版本（2.0）
 #define WPT_DRIVER_VERSION          0x00020000UL
@@ -327,6 +331,40 @@ typedef struct _WPT_MEMORY_WRITE_RESPONSE
 } WPT_MEMORY_WRITE_RESPONSE, *PWPT_MEMORY_WRITE_RESPONSE;
 
 C_ASSERT(sizeof(WPT_MEMORY_WRITE_RESPONSE) == 8);
+
+// ------------------------------------------------------------------
+// 内存扫描（在目标进程内搜索字节模式，支持 ?? 通配）
+// ------------------------------------------------------------------
+
+// 单次扫描请求。Pattern 与 Wildcard 位图紧跟在结构体之后：
+//   Pattern[PatternLength] + Wildcard[(PatternLength + 7) / 8]
+// Wildcard 每个 bit 对应一个字节，1 表示该字节为通配（??）。
+typedef struct _WPT_SCAN_REQUEST
+{
+    ULONG_PTR Address;
+    ULONG Length;           // 本次扫描长度，<= WPT_SCAN_MAX_LENGTH
+    ULONG ProcessId;        // 0 表示当前进程（发起 IOCTL 的进程）
+    ULONG PatternLength;    // 1..WPT_SCAN_MAX_PATTERN
+    ULONG MaxHits;          // 期望返回的命中数上限
+} WPT_SCAN_REQUEST, *PWPT_SCAN_REQUEST;
+
+C_ASSERT(sizeof(WPT_SCAN_REQUEST) == 24);
+
+#define WPT_SCAN_MAX_LENGTH         0x00400000UL   // 4 MB / 次（用户态分批，避免内核长时间占用）
+#define WPT_SCAN_MAX_PATTERN        4096UL
+#define WPT_SCAN_MAX_HITS           512UL
+#define WPT_SCAN_CHUNK              0x10000UL      // 64 KB 读取块
+
+// 扫描结果：16 字节头部之后紧跟 HitCount 个 ULONG_PTR 命中地址
+typedef struct _WPT_SCAN_RESPONSE
+{
+    NTSTATUS Status;
+    ULONG Scanned;          // 实际扫描的字节数
+    ULONG HitCount;         // 写入的命中数
+    ULONG Truncated;        // 1 = 命中数超过 MaxHits，已截断
+} WPT_SCAN_RESPONSE, *PWPT_SCAN_RESPONSE;
+
+C_ASSERT(sizeof(WPT_SCAN_RESPONSE) == 16);
 
 // ------------------------------------------------------------------
 // 线程相关结构（与用户态 DriverClient 一一对应）
@@ -2491,23 +2529,57 @@ static NTSTATUS WptUnlockFile(
 #define WPT_FILE_PATH_MAX_CHARS 1024UL
 #define WPT_FILE_POOL_TAG       'FpWP'
 
-// 打开受保护项目时不允许出现的权限（删除 / 写入 / 改属性 / 改安全描述符）
-#define WPT_FILE_BLOCKED_ACCESS (DELETE | FILE_WRITE_DATA | FILE_APPEND_DATA | \
-    FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | WRITE_DAC | WRITE_OWNER | \
-    GENERIC_WRITE | GENERIC_ALL)
+// 每条保护项按位记录要拦截的操作（与用户态 FileFilterService.ProtectPermissions 一致）
+#define WPT_FILE_PERM_READ      0x01UL
+#define WPT_FILE_PERM_WRITE     0x02UL
+#define WPT_FILE_PERM_DELETE    0x04UL
+#define WPT_FILE_PERM_RENAME    0x08UL
+#define WPT_FILE_PERM_ALL       (WPT_FILE_PERM_READ | WPT_FILE_PERM_WRITE | \
+                                 WPT_FILE_PERM_DELETE | WPT_FILE_PERM_RENAME)
+
+// 霸占请求里的「目标是目录」标记
+#define WPT_FILE_FLAG_DIRECTORY 0x100UL
+
+// 各权限位对应的打开访问掩码（按位组合后与 DesiredAccess 取交集判断）
+#define WPT_FILE_READ_ACCESS    (FILE_READ_DATA | FILE_READ_EA | FILE_EXECUTE | \
+                                 GENERIC_READ | GENERIC_ALL)
+#define WPT_FILE_WRITE_ACCESS   (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | \
+                                 FILE_WRITE_ATTRIBUTES | WRITE_DAC | WRITE_OWNER | \
+                                 GENERIC_WRITE | GENERIC_ALL)
+#define WPT_FILE_DELETE_ACCESS  (DELETE | FILE_DELETE_CHILD | GENERIC_ALL)
 
 typedef struct _WPT_PROTECTED_PATH
 {
     LIST_ENTRY ListEntry;
     UNICODE_STRING Path;
+    ULONG Permissions;
 } WPT_PROTECTED_PATH, *PWPT_PROTECTED_PATH;
 
-// IOCTL 输入结构：PathChars 为不含结尾 '\0' 的字符数，Path 以 '\0' 结尾
+// IOCTL 输入结构：PathChars 为不含结尾 '\0' 的字符数，Path 以 '\0' 结尾。
+// 新版在路径前多一个 Permissions 字段；旧版（只有 PathChars）按全权限处理。
 typedef struct _WPT_FILE_PATH_REQUEST
 {
     ULONG PathChars;
+    ULONG Permissions;
     WCHAR Path[1];
 } WPT_FILE_PATH_REQUEST, *PWPT_FILE_PATH_REQUEST;
+
+// 内核霸占请求：Permissions + IsDirectory + 路径
+typedef struct _WPT_FILE_OCCUPY_REQUEST
+{
+    ULONG PathChars;
+    ULONG Flags;
+    WCHAR Path[1];
+} WPT_FILE_OCCUPY_REQUEST, *PWPT_FILE_OCCUPY_REQUEST;
+
+// 内核霸占项：驱动以受限共享模式常驻持有句柄，进程退出 / 取消保护时释放
+typedef struct _WPT_OCCUPIED_FILE
+{
+    LIST_ENTRY ListEntry;
+    UNICODE_STRING Path;
+    HANDLE Handle;
+    ULONG Permissions;
+} WPT_OCCUPIED_FILE, *PWPT_OCCUPIED_FILE;
 
 static PFLT_FILTER g_FileFilter;
 static NTSTATUS g_FileFilterStatus;     // FltRegisterFilter / FltStartFiltering 的结果（诊断用）
@@ -2515,6 +2587,10 @@ static ERESOURCE g_FilePathLock;
 static LIST_ENTRY g_FilePathList;
 static LONG g_FilePathCount;
 static BOOLEAN g_FilePathInitialized;
+static ERESOURCE g_OccupyLock;
+static LIST_ENTRY g_OccupyList;
+static LONG g_OccupyCount;
+static BOOLEAN g_OccupyInitialized;
 static LONG g_CleanupDone;      // 统一清理只执行一次（卸载回调可能来自不同路径）
 
 // fullPath 是否等于 prefix 或位于 prefix 之下（均按路径边界匹配）
@@ -2540,12 +2616,18 @@ static BOOLEAN WptFilePathMatches(
     return FullPath->Buffer[Prefix->Length / sizeof(WCHAR)] == L'\\';
 }
 
-// 当前回调对应的文件是否受保护（取不到名称时按未保护处理，失败开放）
-static BOOLEAN WptFileIsPathProtected(_In_ PFLT_CALLBACK_DATA Data)
+// 当前回调对应的文件命中的保护权限位（多条规则命中时取最具体的那条）；
+// 未受保护或取不到文件名时返回 FALSE（失败开放，按未保护处理）
+static BOOLEAN WptFileGetPermissions(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _Out_ PULONG Permissions)
 {
     NTSTATUS status;
     PFLT_FILE_NAME_INFORMATION info = NULL;
     BOOLEAN found = FALSE;
+    ULONG bestLength = 0;
+
+    *Permissions = 0;
 
     if (g_FileFilter == NULL)
     {
@@ -2575,10 +2657,12 @@ static BOOLEAN WptFileIsPathProtected(_In_ PFLT_CALLBACK_DATA Data)
         {
             PWPT_PROTECTED_PATH item =
                 CONTAINING_RECORD(entry, WPT_PROTECTED_PATH, ListEntry);
-            if (WptFilePathMatches(&info->Name, &item->Path))
+            if (WptFilePathMatches(&info->Name, &item->Path)
+                && item->Path.Length >= bestLength)
             {
+                bestLength = item->Path.Length;
+                *Permissions = item->Permissions;
                 found = TRUE;
-                break;
             }
         }
         ExReleaseResourceLite(&g_FilePathLock);
@@ -2620,7 +2704,7 @@ static BOOLEAN WptNtPathIsProtected(_In_ PCUNICODE_STRING FullPath)
     return found;
 }
 
-static NTSTATUS WptFileAddPathInternal(_In_ PCUNICODE_STRING Path)
+static NTSTATUS WptFileAddPathInternal(_In_ PCUNICODE_STRING Path, _In_ ULONG Permissions)
 {
     ULONG chars;
     ULONG size;
@@ -2628,6 +2712,13 @@ static NTSTATUS WptFileAddPathInternal(_In_ PCUNICODE_STRING Path)
 
     chars = Path->Length / sizeof(WCHAR);
     if (chars == 0 || chars > WPT_FILE_PATH_MAX_CHARS || Path->Buffer[0] != L'\\')
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    // 权限位为 0 等于不拦截任何操作，没有意义
+    Permissions &= WPT_FILE_PERM_ALL;
+    if (Permissions == 0)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -2646,10 +2737,11 @@ static NTSTATUS WptFileAddPathInternal(_In_ PCUNICODE_STRING Path)
     item->Path.MaximumLength = (USHORT)((chars + 1) * sizeof(WCHAR));
     RtlCopyMemory(item->Path.Buffer, Path->Buffer, chars * sizeof(WCHAR));
     item->Path.Buffer[chars] = UNICODE_NULL;
+    item->Permissions = Permissions;
 
     ExAcquireResourceExclusiveLite(&g_FilePathLock, TRUE);
 
-    // 已存在（大小写不敏感）时直接成功，不重复加入
+    // 已存在（大小写不敏感）时更新权限位，不重复加入
     for (PLIST_ENTRY entry = g_FilePathList.Flink;
          entry != &g_FilePathList;
          entry = entry->Flink)
@@ -2658,6 +2750,7 @@ static NTSTATUS WptFileAddPathInternal(_In_ PCUNICODE_STRING Path)
             CONTAINING_RECORD(entry, WPT_PROTECTED_PATH, ListEntry);
         if (RtlEqualUnicodeString(&existing->Path, &item->Path, TRUE))
         {
+            existing->Permissions = Permissions;
             ExReleaseResourceLite(&g_FilePathLock);
             ExFreePoolWithTag(item, WPT_FILE_POOL_TAG);
             return STATUS_SUCCESS;
@@ -2729,6 +2822,242 @@ static VOID WptFileClearPathsInternal(VOID)
     }
 }
 
+// ------------------------------------------------------------------
+// 内核霸占：以受限共享模式常驻持有文件 / 目录句柄
+//
+// 设计原则：
+//   1. 只处理用户显式加入的路径；句柄由驱动打开并常驻持有，
+//      用户态进程退出不会释放，直到取消霸占、清除全部或驱动卸载；
+//   2. 共享模式按权限位收缩：去掉某一位对应的 FILE_SHARE_*，
+//      其他进程再申请该操作时被系统直接拒绝（STATUS_SHARING_VIOLATION）；
+//   3. 打开失败（已被其他程序以冲突方式占用等）如实返回错误，由用户态提示。
+// ------------------------------------------------------------------
+
+#define WPT_OCCUPY_MAX          256UL
+#define WPT_OCCUPY_POOL_TAG     'OcWP'
+
+// 以受限共享模式打开目标；Permissions 中置位的操作不授予他人共享
+static NTSTATUS WptOccupyOpenHandle(
+    _In_ PCUNICODE_STRING Path,
+    _In_ ULONG Permissions,
+    _In_ BOOLEAN IsDirectory,
+    _Out_ PHANDLE Handle)
+{
+    OBJECT_ATTRIBUTES attributes;
+    IO_STATUS_BLOCK statusBlock;
+    ACCESS_MASK shareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    ULONG createOptions = FILE_OPEN_REPARSE_POINT;
+
+    *Handle = NULL;
+
+    if ((Permissions & WPT_FILE_PERM_READ) != 0)
+    {
+        shareAccess &= ~FILE_SHARE_READ;
+    }
+    if ((Permissions & WPT_FILE_PERM_WRITE) != 0)
+    {
+        shareAccess &= ~FILE_SHARE_WRITE;
+    }
+    if ((Permissions & (WPT_FILE_PERM_DELETE | WPT_FILE_PERM_RENAME)) != 0)
+    {
+        shareAccess &= ~FILE_SHARE_DELETE;
+    }
+
+    createOptions |= IsDirectory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE;
+
+    InitializeObjectAttributes(
+        &attributes,
+        (PUNICODE_STRING)Path,
+        OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+        NULL,
+        NULL);
+
+    // 必须请求真实的数据访问权限：只请求 FILE_READ_ATTRIBUTES 等元数据权限时，
+    // 文件系统不会把该句柄纳入共享冲突判定，霸占就形同虚设。
+    return ZwCreateFile(
+        Handle,
+        FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        &attributes,
+        &statusBlock,
+        NULL,
+        FILE_ATTRIBUTE_NORMAL,
+        shareAccess,
+        FILE_OPEN,
+        createOptions,
+        NULL,
+        0);
+}
+
+// 路径是否已在霸占列表中（调用方需持有 g_OccupyLock）
+static PWPT_OCCUPIED_FILE WptOccupyFind(_In_ PCUNICODE_STRING Path)
+{
+    for (PLIST_ENTRY entry = g_OccupyList.Flink;
+         entry != &g_OccupyList;
+         entry = entry->Flink)
+    {
+        PWPT_OCCUPIED_FILE item =
+            CONTAINING_RECORD(entry, WPT_OCCUPIED_FILE, ListEntry);
+        if (RtlEqualUnicodeString(&item->Path, Path, TRUE))
+        {
+            return item;
+        }
+    }
+
+    return NULL;
+}
+
+static NTSTATUS WptOccupyAddInternal(
+    _In_ PCUNICODE_STRING Path,
+    _In_ ULONG Permissions,
+    _In_ BOOLEAN IsDirectory)
+{
+    NTSTATUS status;
+    HANDLE handle = NULL;
+    ULONG chars;
+    ULONG size;
+    PWPT_OCCUPIED_FILE item;
+    PWPT_OCCUPIED_FILE replaced = NULL;
+
+    chars = Path->Length / sizeof(WCHAR);
+    if (chars == 0 || chars > WPT_FILE_PATH_MAX_CHARS || Path->Buffer[0] != L'\\')
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Permissions &= WPT_FILE_PERM_ALL;
+    if (Permissions == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (!g_OccupyInitialized)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    // 先打开句柄再上锁：打开过程会经过本驱动的 PreCreate 回调，避免持锁递归
+    status = WptOccupyOpenHandle(Path, Permissions, IsDirectory, &handle);
+    if (!NT_SUCCESS(status))
+    {
+        return status;
+    }
+
+    size = sizeof(WPT_OCCUPIED_FILE) + (chars + 1) * sizeof(WCHAR);
+    item = (PWPT_OCCUPIED_FILE)ExAllocatePoolUninitialized(
+        NonPagedPoolNx, size, WPT_OCCUPY_POOL_TAG);
+    if (item == NULL)
+    {
+        ZwClose(handle);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlZeroMemory(item, size);
+    item->Path.Buffer = (PWCH)(item + 1);
+    item->Path.Length = (USHORT)(chars * sizeof(WCHAR));
+    item->Path.MaximumLength = (USHORT)((chars + 1) * sizeof(WCHAR));
+    RtlCopyMemory(item->Path.Buffer, Path->Buffer, chars * sizeof(WCHAR));
+    item->Path.Buffer[chars] = UNICODE_NULL;
+    item->Handle = handle;
+    item->Permissions = Permissions;
+
+    ExAcquireResourceExclusiveLite(&g_OccupyLock, TRUE);
+
+    // 同一路径重复霸占：先摘除旧项，插入新项后再关闭旧句柄（避免持锁关闭）
+    replaced = WptOccupyFind(Path);
+    if (replaced != NULL)
+    {
+        RemoveEntryList(&replaced->ListEntry);
+        InterlockedDecrement(&g_OccupyCount);
+    }
+    else if (InterlockedCompareExchange(&g_OccupyCount, 0, 0) >= (LONG)WPT_OCCUPY_MAX)
+    {
+        ExReleaseResourceLite(&g_OccupyLock);
+        ZwClose(handle);
+        ExFreePoolWithTag(item, WPT_OCCUPY_POOL_TAG);
+        return STATUS_QUOTA_EXCEEDED;
+    }
+
+    InsertTailList(&g_OccupyList, &item->ListEntry);
+    InterlockedIncrement(&g_OccupyCount);
+    ExReleaseResourceLite(&g_OccupyLock);
+
+    if (replaced != NULL)
+    {
+        if (replaced->Handle != NULL)
+        {
+            ZwClose(replaced->Handle);
+        }
+
+        ExFreePoolWithTag(replaced, WPT_OCCUPY_POOL_TAG);
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS WptOccupyRemoveInternal(_In_ PCUNICODE_STRING Path)
+{
+    PWPT_OCCUPIED_FILE found;
+
+    if (!g_OccupyInitialized)
+    {
+        return STATUS_NOT_FOUND;
+    }
+
+    ExAcquireResourceExclusiveLite(&g_OccupyLock, TRUE);
+    found = WptOccupyFind(Path);
+    if (found != NULL)
+    {
+        RemoveEntryList(&found->ListEntry);
+        InterlockedDecrement(&g_OccupyCount);
+    }
+    ExReleaseResourceLite(&g_OccupyLock);
+
+    if (found == NULL)
+    {
+        return STATUS_NOT_FOUND;
+    }
+
+    if (found->Handle != NULL)
+    {
+        ZwClose(found->Handle);
+    }
+
+    ExFreePoolWithTag(found, WPT_OCCUPY_POOL_TAG);
+    return STATUS_SUCCESS;
+}
+
+static VOID WptOccupyClearInternal(VOID)
+{
+    LIST_ENTRY removed;
+
+    if (!g_OccupyInitialized)
+    {
+        return;
+    }
+
+    InitializeListHead(&removed);
+
+    ExAcquireResourceExclusiveLite(&g_OccupyLock, TRUE);
+    while (!IsListEmpty(&g_OccupyList))
+    {
+        InsertTailList(&removed, RemoveHeadList(&g_OccupyList));
+    }
+    g_OccupyCount = 0;
+    ExReleaseResourceLite(&g_OccupyLock);
+
+    while (!IsListEmpty(&removed))
+    {
+        PWPT_OCCUPIED_FILE item = CONTAINING_RECORD(
+            RemoveHeadList(&removed), WPT_OCCUPIED_FILE, ListEntry);
+        if (item->Handle != NULL)
+        {
+            ZwClose(item->Handle);
+        }
+
+        ExFreePoolWithTag(item, WPT_OCCUPY_POOL_TAG);
+    }
+}
+
 // 勒索病毒防护清理（实现见「勒索病毒防护」段）
 static VOID WptRwCleanup(VOID);
 
@@ -2761,7 +3090,15 @@ static VOID WptCleanupAll(VOID)
         g_FilePathInitialized = FALSE;
     }
 
-    // 2.1) 释放勒索病毒防护的诱饵列表与事件统计
+    // 2.1) 关闭内核霸占的常驻句柄（否则卸载后仍会挡住文件）
+    if (g_OccupyInitialized)
+    {
+        WptOccupyClearInternal();
+        ExDeleteResourceLite(&g_OccupyLock);
+        g_OccupyInitialized = FALSE;
+    }
+
+    // 2.2) 释放勒索病毒防护的诱饵列表与事件统计
     WptRwCleanup();
 
     // 3) 删除符号链接与设备
@@ -2815,14 +3152,16 @@ static FLT_PREOP_CALLBACK_STATUS WptFileDeny(_Inout_ PFLT_CALLBACK_DATA Data)
     return FLT_PREOP_COMPLETE;
 }
 
-// 打开：带删除 / 写入意图的打开请求一律拒绝（读取、枚举、执行不受影响）
+// 打开：按保护项权限位拒绝读 / 写 / 删除意图的打开请求
 static FLT_PREOP_CALLBACK_STATUS WptFilePreCreate(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
     ACCESS_MASK desiredAccess;
+    ACCESS_MASK blocked = 0;
     ULONG options;
+    ULONG permissions = 0;
 
     UNREFERENCED_PARAMETER(FltObjects);
     UNREFERENCED_PARAMETER(CompletionContext);
@@ -2847,31 +3186,46 @@ static FLT_PREOP_CALLBACK_STATUS WptFilePreCreate(
         }
     }
 
-    if ((desiredAccess & WPT_FILE_BLOCKED_ACCESS) == 0 &&
-        (options & FILE_DELETE_ON_CLOSE) == 0)
+    if (!WptFileGetPermissions(Data, &permissions))
     {
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
     }
 
-    if (!WptFileIsPathProtected(Data))
+    if ((permissions & WPT_FILE_PERM_READ) != 0)
     {
-        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+        blocked |= WPT_FILE_READ_ACCESS;
+    }
+    if ((permissions & WPT_FILE_PERM_WRITE) != 0)
+    {
+        blocked |= WPT_FILE_WRITE_ACCESS;
+    }
+    if ((permissions & WPT_FILE_PERM_DELETE) != 0)
+    {
+        blocked |= WPT_FILE_DELETE_ACCESS;
     }
 
-    return WptFileDeny(Data);
+    if ((desiredAccess & blocked) != 0
+        || ((options & FILE_DELETE_ON_CLOSE) != 0
+            && (permissions & WPT_FILE_PERM_DELETE) != 0))
+    {
+        return WptFileDeny(Data);
+    }
+
+    return FLT_PREOP_SUCCESS_NO_CALLBACK;
 }
 
-// 写入：受保护项目（含其子文件）一律拒绝
+// 写入：保护项开启「禁止写」时拒绝（含其子文件）
 static FLT_PREOP_CALLBACK_STATUS WptFilePreWrite(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
+    ULONG permissions = 0;
+
     UNREFERENCED_PARAMETER(FltObjects);
     UNREFERENCED_PARAMETER(CompletionContext);
 
-    // 严格模式：内核态写入同样拦截；但分页 I/O 必须放行，
-    // 否则内存管理器刷新受保护文件会失败，可能损坏数据甚至蓝屏。
+    // 分页 I/O 必须放行，否则内存管理器刷新受保护文件会失败，可能损坏数据甚至蓝屏。
     if ((Data->Iopb->IrpFlags & IRP_PAGING_IO) != 0)
     {
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
@@ -2880,7 +3234,8 @@ static FLT_PREOP_CALLBACK_STATUS WptFilePreWrite(
     // 勒索病毒防护：诱饵文件被写入时记录事件（放行，交给判定逻辑）
     WptRwObserve(Data);
 
-    if (!WptFileIsPathProtected(Data))
+    if (!WptFileGetPermissions(Data, &permissions)
+        || (permissions & WPT_FILE_PERM_WRITE) == 0)
     {
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
     }
@@ -2888,13 +3243,14 @@ static FLT_PREOP_CALLBACK_STATUS WptFilePreWrite(
     return WptFileDeny(Data);
 }
 
-// 设置文件信息：删除 / 重命名 / 截断 / 改属性等全部拒绝
+// 设置文件信息：按删除 / 重命名 / 改内容三类权限分别拒绝
 static FLT_PREOP_CALLBACK_STATUS WptFilePreSetInformation(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
-    BOOLEAN block;
+    ULONG needed;
+    ULONG permissions = 0;
 
     UNREFERENCED_PARAMETER(FltObjects);
     UNREFERENCED_PARAMETER(CompletionContext);
@@ -2916,8 +3272,14 @@ static FLT_PREOP_CALLBACK_STATUS WptFilePreSetInformation(
     {
     case FileDispositionInformation:
     case FileDispositionInformationEx:
+        needed = WPT_FILE_PERM_DELETE;
+        break;
+
     case FileRenameInformation:
     case FileRenameInformationEx:
+        needed = WPT_FILE_PERM_RENAME;
+        break;
+
     case FileLinkInformation:
     case FileLinkInformationEx:
     case FileShortNameInformation:
@@ -2925,20 +3287,15 @@ static FLT_PREOP_CALLBACK_STATUS WptFilePreSetInformation(
     case FileAllocationInformation:
     case FileValidDataLengthInformation:
     case FileBasicInformation:
-        block = TRUE;
+        needed = WPT_FILE_PERM_WRITE;
         break;
 
     default:
-        block = FALSE;
-        break;
-    }
-
-    if (!block)
-    {
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
     }
 
-    if (!WptFileIsPathProtected(Data))
+    if (!WptFileGetPermissions(Data, &permissions)
+        || (permissions & needed) == 0)
     {
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
     }
@@ -2946,16 +3303,19 @@ static FLT_PREOP_CALLBACK_STATUS WptFilePreSetInformation(
     return WptFileDeny(Data);
 }
 
-// 修改安全描述符：拒绝
+// 修改安全描述符：按「禁止写」处理
 static FLT_PREOP_CALLBACK_STATUS WptFilePreSetSecurity(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
+    ULONG permissions = 0;
+
     UNREFERENCED_PARAMETER(FltObjects);
     UNREFERENCED_PARAMETER(CompletionContext);
 
-    if (!WptFileIsPathProtected(Data))
+    if (!WptFileGetPermissions(Data, &permissions)
+        || (permissions & WPT_FILE_PERM_WRITE) == 0)
     {
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
     }
@@ -2963,16 +3323,19 @@ static FLT_PREOP_CALLBACK_STATUS WptFilePreSetSecurity(
     return WptFileDeny(Data);
 }
 
-// 可写内存映射：拒绝（否则绕过 IRP_MJ_WRITE 直接改写文件内容）
+// 可写内存映射：禁止写时拒绝（否则绕过 IRP_MJ_WRITE 直接改写文件内容）
 static FLT_PREOP_CALLBACK_STATUS WptFilePreAcquireForModWrite(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
+    ULONG permissions = 0;
+
     UNREFERENCED_PARAMETER(FltObjects);
     UNREFERENCED_PARAMETER(CompletionContext);
 
-    if (!WptFileIsPathProtected(Data))
+    if (!WptFileGetPermissions(Data, &permissions)
+        || (permissions & WPT_FILE_PERM_WRITE) == 0)
     {
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
     }
@@ -3150,18 +3513,21 @@ static NTSTATUS WptFileRegisterFilter(_In_ PDRIVER_OBJECT DriverObject)
     return STATUS_SUCCESS;
 }
 
-// 解析文件保护路径 IOCTL 的输入（PathChars + 以 '\0' 结尾的路径）
+// 解析文件保护路径 IOCTL 的输入：
+//   新版 = PathChars + Permissions + 以 '\0' 结尾的路径；
+//   旧版 = PathChars + 以 '\0' 结尾的路径（按全权限处理，兼容旧用户态）。
 static NTSTATUS WptFileHandlePathRequest(
     _In_opt_ PVOID Buffer,
     _In_ ULONG InputLength,
     _In_ BOOLEAN Add)
 {
     PWPT_FILE_PATH_REQUEST request;
+    PWCH pathBuffer;
     UNICODE_STRING path;
     ULONG chars;
-    ULONG headerSize = (ULONG)FIELD_OFFSET(WPT_FILE_PATH_REQUEST, Path);
+    ULONG permissions = WPT_FILE_PERM_ALL;
 
-    if (Buffer == NULL || InputLength < headerSize)
+    if (Buffer == NULL || InputLength < sizeof(ULONG))
     {
         return STATUS_BUFFER_TOO_SMALL;
     }
@@ -3174,23 +3540,78 @@ static NTSTATUS WptFileHandlePathRequest(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (InputLength < headerSize + (chars + 1) * (ULONG)sizeof(WCHAR))
+    // 先按长度判断格式，避免读到输入缓冲区之外（METHOD_BUFFERED 按输入长度分配）
+    if (InputLength >= (ULONG)FIELD_OFFSET(WPT_FILE_PATH_REQUEST, Path)
+            + (chars + 1) * (ULONG)sizeof(WCHAR)
+        && request->Path[chars] == UNICODE_NULL)
+    {
+        permissions = request->Permissions;
+        pathBuffer = request->Path;
+    }
+    else if (InputLength >= (ULONG)FIELD_OFFSET(WPT_FILE_PATH_REQUEST, Permissions)
+            + (chars + 1) * (ULONG)sizeof(WCHAR))
+    {
+        pathBuffer = (PWCH)((PUCHAR)Buffer
+            + FIELD_OFFSET(WPT_FILE_PATH_REQUEST, Permissions));
+        if (pathBuffer[chars] != UNICODE_NULL)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
+    else
     {
         return STATUS_BUFFER_TOO_SMALL;
     }
 
-    if (request->Path[chars] != UNICODE_NULL)
+    path.Buffer = pathBuffer;
+    path.Length = (USHORT)(chars * sizeof(WCHAR));
+    path.MaximumLength = path.Length;
+
+    return Add
+        ? WptFileAddPathInternal(&path, permissions)
+        : WptFileRemovePathInternal(&path);
+}
+
+// 解析「内核霸占 / 释放」IOCTL 的输入（PathChars + Flags + 以 '\0' 结尾的路径）
+static NTSTATUS WptFileHandleOccupyRequest(
+    _In_opt_ PVOID Buffer,
+    _In_ ULONG InputLength,
+    _In_ BOOLEAN Occupy)
+{
+    PWPT_FILE_OCCUPY_REQUEST request;
+    UNICODE_STRING path;
+    ULONG chars;
+    ULONG headerSize = (ULONG)FIELD_OFFSET(WPT_FILE_OCCUPY_REQUEST, Path);
+
+    if (Buffer == NULL || InputLength < headerSize)
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    request = (PWPT_FILE_OCCUPY_REQUEST)Buffer;
+    chars = request->PathChars;
+
+    if (chars == 0 || chars > WPT_FILE_PATH_MAX_CHARS)
     {
         return STATUS_INVALID_PARAMETER;
+    }
+
+    if (InputLength < headerSize + (chars + 1) * (ULONG)sizeof(WCHAR)
+        || request->Path[chars] != UNICODE_NULL)
+    {
+        return STATUS_BUFFER_TOO_SMALL;
     }
 
     path.Buffer = request->Path;
     path.Length = (USHORT)(chars * sizeof(WCHAR));
     path.MaximumLength = path.Length;
 
-    return Add
-        ? WptFileAddPathInternal(&path)
-        : WptFileRemovePathInternal(&path);
+    return Occupy
+        ? WptOccupyAddInternal(
+            &path,
+            request->Flags,
+            (request->Flags & WPT_FILE_FLAG_DIRECTORY) != 0)
+        : WptOccupyRemoveInternal(&path);
 }
 
 // ------------------------------------------------------------------
@@ -4538,6 +4959,169 @@ static NTSTATUS WptSetWindowBand(
 //   - 逐 4KB 分块，任何一块失败都只跳过该块，目标缓冲区对应位置保持 0；
 //   - 全程不直接解引用未知地址，非法地址不会导致蓝屏。
 // 返回实际成功读取的字节数。
+// 判断 data 起始处是否匹配 pattern（wildcard 位图：1 = 通配该字节）
+static BOOLEAN WptScanPatternMatch(
+    const UCHAR* data,
+    const UCHAR* pattern,
+    const UCHAR* wildcard,
+    ULONG patternLength)
+{
+    ULONG i;
+
+    for (i = 0; i < patternLength; i++)
+    {
+        if (((wildcard[i >> 3] >> (i & 7)) & 1) != 0)
+        {
+            continue;
+        }
+
+        if (data[i] != pattern[i])
+        {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+// 在目标进程的 [address, address + length) 内扫描 pattern，命中地址写入 hits。
+// 不可读块按 0 填充后继续（与读内存行为一致），跨块匹配通过保留尾部重叠实现。
+static NTSTATUS WptScanProcessMemory(
+    PEPROCESS targetProcess,
+    ULONG_PTR address,
+    ULONG length,
+    const UCHAR* pattern,
+    const UCHAR* wildcard,
+    ULONG patternLength,
+    ULONG_PTR* hits,
+    ULONG maxHits,
+    ULONG* hitCount,
+    ULONG* scanned,
+    ULONG* truncated)
+{
+    PUCHAR buffer;
+    ULONG bufferSize;
+    ULONG overlap;
+    ULONG carry = 0;
+    ULONG offset = 0;
+    ULONG count = 0;
+    BOOLEAN isTruncated = FALSE;
+
+    *hitCount = 0;
+    *scanned = 0;
+    *truncated = 0;
+
+    if (patternLength == 0 || patternLength > WPT_SCAN_MAX_PATTERN)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    overlap = patternLength - 1;
+    bufferSize = WPT_SCAN_CHUNK + overlap;
+
+    buffer = (PUCHAR)ExAllocatePool2(POOL_FLAG_PAGED, bufferSize, 'cSnW');
+    if (buffer == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    while (offset < length)
+    {
+        ULONG chunk = length - offset;
+        ULONG_PTR current;
+        ULONG total;
+        ULONG validLength;
+        ULONG limit;
+        ULONG i;
+        SIZE_T copied = 0;
+        NTSTATUS copyStatus;
+
+        if (chunk > WPT_SCAN_CHUNK)
+        {
+            chunk = WPT_SCAN_CHUNK;
+        }
+
+        // 地址回绕：后续不可能有效，直接结束
+        if (address + offset < address)
+        {
+            break;
+        }
+
+        current = address + offset;
+
+        // 先清零，保证未复制部分为 00
+        RtlZeroMemory(buffer + carry, chunk);
+
+        // 只把“实际可读”的字节纳入匹配，避免把不可读页的填充 0 误判为命中
+        validLength = 0;
+        if (current < WPT_USER_ADDRESS_LIMIT)
+        {
+            copyStatus = MmCopyVirtualMemory(
+                targetProcess,
+                (PVOID)current,
+                PsGetCurrentProcess(),
+                buffer + carry,
+                chunk,
+                KernelMode,
+                &copied);
+
+            if (NT_SUCCESS(copyStatus))
+            {
+                validLength = chunk;
+            }
+            else if (copyStatus == STATUS_PARTIAL_COPY)
+            {
+                validLength = copied > chunk ? chunk : (ULONG)copied;
+            }
+        }
+
+        total = carry + validLength;
+        if (total >= patternLength)
+        {
+            limit = total - patternLength;
+            for (i = 0; i <= limit; i++)
+            {
+                if (WptScanPatternMatch(buffer + i, pattern, wildcard, patternLength))
+                {
+                    if (count < maxHits)
+                    {
+                        hits[count++] = current - carry + i;
+                    }
+                    else
+                    {
+                        isTruncated = TRUE;
+                        break;
+                    }
+                }
+            }
+        }
+
+        offset += chunk;
+        *scanned = offset;
+
+        if (isTruncated)
+        {
+            break;
+        }
+
+        // 保留尾部 overlap 字节，供下一块跨块匹配
+        if (overlap > 0)
+        {
+            carry = total < overlap ? total : overlap;
+            RtlMoveMemory(buffer, buffer + total - carry, carry);
+        }
+        else
+        {
+            carry = 0;
+        }
+    }
+
+    ExFreePoolWithTag(buffer, 'cSnW');
+    *hitCount = count;
+    *truncated = isTruncated ? 1UL : 0UL;
+    return STATUS_SUCCESS;
+}
+
 static ULONG WptReadMemorySafe(
     _In_ ULONG_PTR address,
     _Out_writes_bytes_(length) PUCHAR destination,
@@ -5437,14 +6021,18 @@ NTSTATUS WptDispatchDeviceControl(
             IoControlCode == IOCTL_WPT_FILE_ADD_PATH);
         break;
 
-    case IOCTL_WPT_FILE_CLEAR_PATHS:
-        if (g_FileFilter == NULL)
-        {
-            status = STATUS_NOT_SUPPORTED;
-            break;
-        }
+    case IOCTL_WPT_FILE_OCCUPY:
+    case IOCTL_WPT_FILE_RELEASE:
+        // 霸占依赖驱动常驻句柄，与微过滤器是否注册无关
+        status = WptFileHandleOccupyRequest(
+            buffer,
+            InputBufferLength,
+            IoControlCode == IOCTL_WPT_FILE_OCCUPY);
+        break;
 
+    case IOCTL_WPT_FILE_CLEAR_PATHS:
         WptFileClearPathsInternal();
+        WptOccupyClearInternal();
         status = STATUS_SUCCESS;
         break;
 
@@ -5670,6 +6258,134 @@ NTSTATUS WptDispatchDeviceControl(
         output->Status = resultStatus;
         output->Written = written;
         information = sizeof(WPT_MEMORY_WRITE_RESPONSE);
+        status = STATUS_SUCCESS;
+
+        if (targetProcess != NULL)
+        {
+            ObDereferenceObject(targetProcess);
+        }
+
+        break;
+    }
+
+    case IOCTL_WPT_SCAN_MEMORY:
+    {
+        PWPT_SCAN_REQUEST input = (PWPT_SCAN_REQUEST)buffer;
+        PWPT_SCAN_RESPONSE output = (PWPT_SCAN_RESPONSE)buffer;
+        const UCHAR* pattern;
+        const UCHAR* wildcard;
+        ULONG wildcardBytes;
+        ULONG expectedInput;
+        ULONG maxHits;
+        ULONG maxHitsByOutput;
+        ULONG hitCount = 0;
+        ULONG scanned = 0;
+        ULONG truncated = 0;
+        PEPROCESS targetProcess = NULL;
+        NTSTATUS result;
+
+        if (buffer == NULL
+            || InputBufferLength < sizeof(WPT_SCAN_REQUEST)
+            || OutputBufferLength < sizeof(WPT_SCAN_RESPONSE))
+        {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+
+        // 参数合法性：pattern 长度、扫描长度
+        if (input->PatternLength == 0
+            || input->PatternLength > WPT_SCAN_MAX_PATTERN
+            || input->Length == 0
+            || input->Length > WPT_SCAN_MAX_LENGTH)
+        {
+            output->Status = STATUS_INVALID_PARAMETER;
+            output->Scanned = 0;
+            output->HitCount = 0;
+            output->Truncated = 0;
+            information = sizeof(WPT_SCAN_RESPONSE);
+            status = STATUS_SUCCESS;
+            break;
+        }
+
+        // 输入必须容纳 header + pattern + wildcard 位图
+        wildcardBytes = (input->PatternLength + 7) / 8;
+        expectedInput = sizeof(WPT_SCAN_REQUEST) + input->PatternLength + wildcardBytes;
+        if (InputBufferLength < expectedInput)
+        {
+            output->Status = STATUS_INVALID_PARAMETER;
+            output->Scanned = 0;
+            output->HitCount = 0;
+            output->Truncated = 0;
+            information = sizeof(WPT_SCAN_RESPONSE);
+            status = STATUS_SUCCESS;
+            break;
+        }
+
+        // 输出容量限制实际可返回的命中数
+        maxHitsByOutput = (OutputBufferLength - sizeof(WPT_SCAN_RESPONSE)) / sizeof(ULONG_PTR);
+        maxHits = input->MaxHits;
+        if (maxHits > WPT_SCAN_MAX_HITS)
+        {
+            maxHits = WPT_SCAN_MAX_HITS;
+        }
+
+        if (maxHits > maxHitsByOutput)
+        {
+            maxHits = maxHitsByOutput;
+        }
+
+        if (maxHits == 0)
+        {
+            output->Status = STATUS_INVALID_PARAMETER;
+            output->Scanned = 0;
+            output->HitCount = 0;
+            output->Truncated = 0;
+            information = sizeof(WPT_SCAN_RESPONSE);
+            status = STATUS_SUCCESS;
+            break;
+        }
+
+        pattern = (const UCHAR*)buffer + sizeof(WPT_SCAN_REQUEST);
+        wildcard = pattern + input->PatternLength;
+
+        if (input->ProcessId != 0)
+        {
+            if (!NT_SUCCESS(PsLookupProcessByProcessId(
+                    (HANDLE)(ULONG_PTR)input->ProcessId, &targetProcess)))
+            {
+                output->Status = STATUS_INVALID_PARAMETER;
+                output->Scanned = 0;
+                output->HitCount = 0;
+                output->Truncated = 0;
+                information = sizeof(WPT_SCAN_RESPONSE);
+                status = STATUS_SUCCESS;
+                break;
+            }
+        }
+        else
+        {
+            targetProcess = PsGetCurrentProcess();
+            ObReferenceObject(targetProcess);
+        }
+
+        result = WptScanProcessMemory(
+            targetProcess,
+            input->Address,
+            input->Length,
+            pattern,
+            wildcard,
+            input->PatternLength,
+            (ULONG_PTR*)((PUCHAR)buffer + sizeof(WPT_SCAN_RESPONSE)),
+            maxHits,
+            &hitCount,
+            &scanned,
+            &truncated);
+
+        output->Status = result;
+        output->Scanned = scanned;
+        output->HitCount = hitCount;
+        output->Truncated = truncated;
+        information = sizeof(WPT_SCAN_RESPONSE) + hitCount * sizeof(ULONG_PTR);
         status = STATUS_SUCCESS;
 
         if (targetProcess != NULL)
@@ -6011,6 +6727,13 @@ NTSTATUS DriverEntry(
     InitializeListHead(&g_FilePathList);
     g_FilePathCount = 0;
     g_FilePathInitialized = TRUE;
+
+    // 内核霸占状态
+    ExInitializeResourceLite(&g_OccupyLock);
+    InitializeListHead(&g_OccupyList);
+    g_OccupyCount = 0;
+    g_OccupyInitialized = TRUE;
+
     g_CleanupDone = 0;
     g_FileFilter = NULL;
     g_FileFilterStatus = STATUS_NOT_SUPPORTED;

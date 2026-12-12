@@ -1,4 +1,4 @@
-﻿﻿﻿﻿using System;
+﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿using System;
 using System.Collections.Generic;
 using Microsoft.UI.Xaml;
 using WindowsPowerTools.Pages;
@@ -67,13 +67,6 @@ namespace WindowsPowerTools
             // 必须在权限提升、单实例检测之前处理，且不创建任何界面。
             if (DriverWatchdog.TryGetTargetPid(Environment.GetCommandLineArgs(), out int watchdogTargetPid))
             {
-                // 关键顺序：先拿到主程序句柄，再开启自我保护。
-                // 驱动只在创建句柄时剥离权限，提前拿到的句柄之后仍可附加调试器 / 写转储。
-                DriverWatchdog.OpenTargetProcess(watchdogTargetPid);
-
-                // 看门狗也是一个常驻进程，同样需要自我保护，避免被任务管理器等结束
-                DriverLoadService.EnsureSelfProtection();
-
                 DriverWatchdog.Run(watchdogTargetPid);
                 Environment.Exit(0);
                 return;
@@ -140,6 +133,11 @@ namespace WindowsPowerTools
             // 从这里开始就是主实例：退出时由它负责停驱动，并允许启动看门狗兜底强杀场景
             IsMainInstance = true;
             DriverWatchdog.Enabled = true;
+
+            // 看门狗必须独立于驱动加载：只要主实例启动就立即拉起。
+            // 否则在未使用驱动功能的会话里进程被强杀 / CLR 内部崩溃时，
+            // 既没有调试器捕获（无转储）也没有线程退出日志，崩溃现场完全丢失。
+            DriverWatchdog.EnsureStarted();
 
             bool startedAtBoot = IsStartupLaunch();
 

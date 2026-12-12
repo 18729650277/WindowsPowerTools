@@ -12,11 +12,13 @@ using Iced.Intel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using WindowsPowerTools.Services;
+using WindowsPowerTools.Services.Programmer;
 
 namespace WindowsPowerTools.Pages.Programmer
 {
@@ -30,11 +32,10 @@ namespace WindowsPowerTools.Pages.Programmer
     public sealed partial class MemoryView : UserControl
     {
         private const int DefaultRowLength = 16;
-        private const int PageSize = 0x1000;
-        private const int PageCacheLimit = 512;
         private const int RowHeight = 22;
         private const int JumpHistoryLimit = 64;
         private const int MaxCopyRows = 2000;
+        private const int PrefetchRows = 512;
         private const uint WmSysChar = 0x0106;
         private const nuint SysCharSubclassId = 0x4D45;
 
@@ -45,11 +46,15 @@ namespace WindowsPowerTools.Pages.Programmer
         // 每行显示字节数：16 / 32 / 64
         private int _rowLength = DefaultRowLength;
 
-        // 行来源：已提交区域 + 按需读取的页缓存
+        // 行来源：已提交区域 + 后台按页读取的页缓存
         private List<MemoryRegion> _regions = new();
         private List<MemorySegment> _segments = new();
         private MemoryRowSource? _source;
-        private readonly Dictionary<ulong, byte[]> _pageCache = new();
+        private MemoryPageReader _pages = new(0);
+
+        // 预读状态：滚动时在后台补页，避免 UI 线程直接等驱动读取
+        private bool _prefetching;
+        private ulong _prefetchAnchor;
 
         // 列宽（表头与行共用，行通过绑定获取）
         private readonly ColumnLayout _layout = new();
@@ -92,6 +97,13 @@ namespace WindowsPowerTools.Pages.Programmer
         private int _searchGeneration;
         private CancellationTokenSource? _searchCts;
         private List<SearchResultRow> _searchRows = new();
+
+        /// <summary>
+        /// 上次搜索因条数 / 扫描量上限中断时的续搜信息；
+        /// 状态栏出现「全部搜索」超链接时非空，点击后据此从断点继续（不限上限）。
+        /// </summary>
+        private (byte[] Pattern, bool[] Wildcard, int RegionIndex, ulong Address, ulong Scanned,
+            HashSet<ulong> Known)? _searchContinue;
 
         public MemoryView()
         {
@@ -411,6 +423,7 @@ namespace WindowsPowerTools.Pages.Programmer
             int index = _source.GetRowIndex(anchor);
             if (index >= 0)
             {
+                _ = PrefetchRowsAsync(index);
                 ScrollToRow(index);
             }
 
@@ -473,12 +486,8 @@ namespace WindowsPowerTools.Pages.Programmer
 
             try
             {
-                (bool success, List<MemoryRegion> regions, int error) = await Task.Run(() =>
-                {
-                    bool ok = ProcessMemoryService.Enumerate(
-                        processId, out List<MemoryRegion> list, out int code);
-                    return (ok, list, code);
-                });
+                (bool success, List<MemoryRegion> regions, int error) =
+                    await MemoryQueryService.EnumerateRegionsAsync(processId);
 
                 if (!success)
                 {
@@ -512,11 +521,14 @@ namespace WindowsPowerTools.Pages.Programmer
                 StartAddressBox.Text = start.ToString("X16");
                 EndAddressBox.Text = end.ToString("X16");
 
-                _pageCache.Clear();
+                _pages = new MemoryPageReader(processId);
                 _source = new MemoryRowSource(_segments, _rowLength, _layout, ReadBytes);
                 ResetSelectionState();
                 _currentAnchor = start;
                 _jumpHistory.Clear();
+
+                // 先把首屏要显示的行在后台读好，绑定时直接命中页缓存
+                await PrefetchRowsAsync(0);
 
                 MemoryTable.ItemsSource = null;
                 MemoryTable.ItemsSource = _source;
@@ -569,59 +581,40 @@ namespace WindowsPowerTools.Pages.Programmer
         }
 
         /// <summary>按需读取一段字节：按 4 KB 对齐读取并缓存页面。</summary>
-        private byte[] ReadBytes(ulong address, int count)
+        private byte[] ReadBytes(ulong address, int count) => _pages.ReadBytes(address, count);
+
+        /// <summary>
+        /// 在后台预读以 topRow 为中心的若干行，滚动时尽量命中页缓存。
+        /// 同一时间只跑一次预读：驱动 IOCTL 是顺序的，并发预读会把 UI 线程的取页请求堵在后面。
+        /// </summary>
+        private async Task PrefetchRowsAsync(int topRow, int rows = PrefetchRows)
         {
-            var result = new byte[count];
-            int done = 0;
-
-            while (done < count)
+            MemoryRowSource? source = _source;
+            if (source is null || _prefetching)
             {
-                ulong current = address + (ulong)done;
-                byte[] page = GetPage(current);
-                int offset = (int)(current & (PageSize - 1));
-                int copy = Math.Min(PageSize - offset, count - done);
-                Array.Copy(page, offset, result, done, copy);
-                done += copy;
+                return;
             }
 
-            return result;
-        }
+            int startRow = Math.Clamp(
+                topRow - rows / 2, 0, Math.Max(0, source.Count - 1));
+            ulong start = source.GetAddress(startRow);
 
-        private byte[] GetPage(ulong address)
-        {
-            ulong pageBase = address & ~((ulong)PageSize - 1);
-            if (_pageCache.TryGetValue(pageBase, out byte[]? cached))
+            _prefetching = true;
+            _prefetchAnchor = start;
+            try
             {
-                return cached;
+                int count = Math.Min(rows, source.Count - startRow);
+                await _pages.PrefetchAsync(start, count * _rowLength);
             }
-
-            DriverCallState state = DriverClient.ReadMemory(
-                _processId, pageBase, PageSize, out byte[] buffer, out int read, out _);
-
-            var page = new byte[PageSize];
-            if (state == DriverCallState.Success && read > 0 && buffer.Length > 0)
+            finally
             {
-                Array.Copy(buffer, page, Math.Min(read, PageSize));
+                _prefetching = false;
             }
-
-            if (_pageCache.Count >= PageCacheLimit)
-            {
-                _pageCache.Clear();
-            }
-
-            _pageCache[pageBase] = page;
-            return page;
         }
 
         /// <summary>写入后丢弃受影响的页缓存，保证下次读取拿到新内容。</summary>
-        private void InvalidatePages(ulong address, int length)
-        {
-            ulong end = address + (ulong)length;
-            for (ulong page = address & ~((ulong)PageSize - 1); page < end; page += PageSize)
-            {
-                _pageCache.Remove(page);
-            }
-        }
+        private void InvalidatePages(ulong address, int length) =>
+            _pages.Invalidate(address, length);
 
         // ------------------------------------------------------------------
         // 数值选择与复制
@@ -1567,6 +1560,13 @@ namespace WindowsPowerTools.Pages.Programmer
             int top = (int)(_tableScrollViewer.VerticalOffset / RowHeight);
             top = Math.Clamp(top, 0, Math.Max(0, _source.Count - 1));
             _currentAnchor = _source.GetAddress(top);
+
+            // 惯性滚动期间不预读，滚动停止后再补页：
+            // 驱动 IOCTL 顺序执行，滚动中反复预读会把 UI 线程的取页请求堵在队列后面
+            if (!e.IsIntermediate)
+            {
+                _ = PrefetchRowsAsync(top, PrefetchRows / 2);
+            }
         }
 
         private static ScrollViewer? FindScrollViewer(DependencyObject root)
@@ -1611,6 +1611,7 @@ namespace WindowsPowerTools.Pages.Programmer
                 Localization.T("MemorySearchTitle"), _searchProcessId);
             SetSearchStatus(Localization.T("MemorySearchHint"));
 
+            _searchContinue = null;
             _searchRows = new List<SearchResultRow>();
             SearchResultList.ItemsSource = null;
             SearchProgressBar.Value = 0;
@@ -1664,7 +1665,14 @@ namespace WindowsPowerTools.Pages.Programmer
             JumpToAddress(row.Result.Address);
         }
 
-        private async Task StartSearchAsync()
+        /// <summary>
+        /// 执行搜索。<paramref name="resumePattern"/> 与 <paramref name="options"/> 非空时表示
+        /// 从上次断点继续（保留已有结果、不重置进度）。
+        /// </summary>
+        private async Task StartSearchAsync(
+            byte[]? resumePattern = null,
+            bool[]? resumeWildcard = null,
+            MemorySearchOptions? options = null)
         {
             if (_searching)
             {
@@ -1680,18 +1688,29 @@ namespace WindowsPowerTools.Pages.Programmer
             SearchTitle.Text = string.Format(
                 Localization.T("MemorySearchTitle"), _searchProcessId);
 
-            MemorySearchType type = SearchTypeBox.SelectedIndex switch
-            {
-                1 => MemorySearchType.Utf16,
-                2 => MemorySearchType.Utf8,
-                _ => MemorySearchType.Hex,
-            };
+            byte[] pattern;
+            bool[] wildcard;
 
-            if (!ProcessMemorySearchService.TryBuildPattern(
-                    SearchQueryBox.Text, type, out byte[] pattern, out bool[] wildcard))
+            if (resumePattern is not null)
             {
-                SetSearchStatus(Localization.T("MemorySearchPatternInvalid"));
-                return;
+                pattern = resumePattern;
+                wildcard = resumeWildcard ?? Array.Empty<bool>();
+            }
+            else
+            {
+                MemorySearchType type = SearchTypeBox.SelectedIndex switch
+                {
+                    1 => MemorySearchType.Utf16,
+                    2 => MemorySearchType.Utf8,
+                    _ => MemorySearchType.Hex,
+                };
+
+                if (!ProcessMemorySearchService.TryBuildPattern(
+                        SearchQueryBox.Text, type, out pattern, out wildcard))
+                {
+                    SetSearchStatus(Localization.T("MemorySearchPatternInvalid"));
+                    return;
+                }
             }
 
             // 搜索依赖驱动读取内存，未加载时直接失败，避免整轮扫描都拿到填充 00
@@ -1701,14 +1720,21 @@ namespace WindowsPowerTools.Pages.Programmer
                 return;
             }
 
+            bool resuming = options is not null;
+            _searchContinue = null;
+
             int generation = ++_searchGeneration;
             var cts = new CancellationTokenSource();
             _searchCts = cts;
             _searching = true;
 
-            _searchRows = new List<SearchResultRow>();
-            SearchResultList.ItemsSource = null;
-            SearchProgressBar.Value = 0;
+            if (!resuming)
+            {
+                _searchRows = new List<SearchResultRow>();
+                SearchResultList.ItemsSource = null;
+                SearchProgressBar.Value = 0;
+            }
+
             UpdateSearchControls();
             SetSearchStatus(Localization.T("MemorySearchPreparing"));
 
@@ -1730,13 +1756,15 @@ namespace WindowsPowerTools.Pages.Programmer
             });
 
             uint processId = _searchProcessId;
-            var results = new List<MemorySearchResult>();
+            var results = resuming
+                ? _searchRows.Select(row => row.Result).ToList()
+                : new List<MemorySearchResult>();
             MemorySearchOutcome? outcome = null;
 
             try
             {
                 outcome = await Task.Run(() => ProcessMemorySearchService.Search(
-                    processId, pattern, wildcard, progress, cts.Token, results));
+                    processId, pattern, wildcard, progress, cts.Token, results, options));
             }
             catch (OperationCanceledException)
             {
@@ -1774,7 +1802,16 @@ namespace WindowsPowerTools.Pages.Programmer
             }
             else if (outcome.LimitReached)
             {
-                SetSearchStatus(string.Format(
+                // 保留断点：状态栏给出「全部搜索」超链接，点击后解除上限并从断点继续
+                _searchContinue = (
+                    pattern,
+                    wildcard,
+                    outcome.ResumeRegionIndex,
+                    outcome.ResumeAddress,
+                    outcome.Scanned,
+                    new HashSet<ulong>(results.Select(result => result.Address)));
+
+                SetSearchStatusWithContinue(string.Format(
                     Localization.T("MemorySearchLimit"),
                     results.Count,
                     FormatSize(outcome.Scanned)));
@@ -1805,6 +1842,7 @@ namespace WindowsPowerTools.Pages.Programmer
             _searchCts?.Cancel();
             _searchCts = null;
             _searching = false;
+            _searchContinue = null;
 
             if (SearchOverlay.Visibility == Visibility.Visible)
             {
@@ -1833,6 +1871,47 @@ namespace WindowsPowerTools.Pages.Programmer
         private void SetSearchStatus(string text)
         {
             SearchStatusText.Text = text;
+        }
+
+        /// <summary>
+        /// 状态栏显示「…；点击 全部搜索 继续查找」，其中「全部搜索」是超链接，
+        /// 点击后解除条数 / 扫描量上限，从上次中断的断点继续搜索。
+        /// </summary>
+        private void SetSearchStatusWithContinue(string text)
+        {
+            SearchStatusText.Inlines.Clear();
+            SearchStatusText.Inlines.Add(new Run { Text = text });
+
+            var link = new Hyperlink();
+            link.Inlines.Add(new Run { Text = Localization.T("MemorySearchSearchAll") });
+            link.Click += (_, _) => _ = ContinueSearchAllAsync();
+            SearchStatusText.Inlines.Add(link);
+
+            SearchStatusText.Inlines.Add(new Run
+            {
+                Text = Localization.T("MemorySearchContinueSuffix"),
+            });
+        }
+
+        /// <summary>「全部搜索」：不限制结果条数与扫描量，从断点继续搜索。</summary>
+        private async Task ContinueSearchAllAsync()
+        {
+            if (_searching || _searchContinue is not { } resume)
+            {
+                return;
+            }
+
+            var options = new MemorySearchOptions
+            {
+                MaxScanBytes = ulong.MaxValue,
+                MaxResults = int.MaxValue,
+                ResumeRegionIndex = resume.RegionIndex,
+                ResumeAddress = resume.Address,
+                ScannedSoFar = resume.Scanned,
+                KnownAddresses = resume.Known,
+            };
+
+            await StartSearchAsync(resume.Pattern, resume.Wildcard, options);
         }
 
         /// <summary>搜索结果列表中的一行。</summary>

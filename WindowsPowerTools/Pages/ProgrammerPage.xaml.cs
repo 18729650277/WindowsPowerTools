@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿using System;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -110,6 +110,9 @@ namespace WindowsPowerTools.Pages
 
             // 页面被缓存，离开期间语言可能已切换，重新进入时需要重新套用文案
             ApplyLanguage();
+
+            // 离开页面时各视图会停掉刷新定时器，重新进入要按当前标签恢复
+            ApplyTab();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -334,6 +337,10 @@ namespace WindowsPowerTools.Pages
             MemoryView.Visibility = _tab == ProgrammerTab.Memory ? Visibility.Visible : Visibility.Collapsed;
             WindowView.Visibility = _tab == ProgrammerTab.Window ? Visibility.Visible : Visibility.Collapsed;
             FileView.Visibility = _tab == ProgrammerTab.File ? Visibility.Visible : Visibility.Collapsed;
+
+            // 只有当前标签页才跑每秒刷新，隐藏的标签不枚举也不重建列表
+            ProcessView.SetActive(_tab == ProgrammerTab.Process);
+            WindowView.SetActive(_tab == ProgrammerTab.Window);
         }
 
         private void SetTabStyle(ToggleButton tab, bool selected)

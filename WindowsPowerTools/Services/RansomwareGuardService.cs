@@ -47,15 +47,20 @@ namespace WindowsPowerTools.Services
                 return;
             }
 
-            if (!AppSettings.AdvancedMode
-                || !AppSettings.RansomwareProtectionEnabled
-                || !DriverClient.IsDriverRunning())
+            // 诱饵文件的创建 / 删除与驱动注册都有磁盘 I/O，
+            // 放到后台线程执行，避免启动后首次同步时把 UI 线程卡住
+            _ = Task.Run(() =>
             {
-                Stop();
-                return;
-            }
+                if (!AppSettings.AdvancedMode
+                    || !AppSettings.RansomwareProtectionEnabled
+                    || !DriverClient.IsDriverRunning())
+                {
+                    Stop();
+                    return;
+                }
 
-            Start(out _);
+                Start(out _);
+            });
         }
 
         /// <summary>启动诱饵监控；失败时返回 false 并给出原因。</summary>

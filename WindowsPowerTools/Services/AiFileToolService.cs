@@ -394,8 +394,14 @@ namespace WindowsPowerTools.Services
                 return $"路径不存在：{full}";
             }
 
+            string error;
             bool ok = protect
-                ? FileFilterService.ProtectPath(full, out _, out string error)
+                ? FileFilterService.ProtectPath(
+                    full,
+                    FileFilterService.ProtectMode.Filter,
+                    FileFilterService.ProtectPermissions.Default,
+                    out _,
+                    out error)
                 : FileFilterService.UnprotectPath(full, out _, out error);
 
             string action = protect ? "保护" : "取消保护";

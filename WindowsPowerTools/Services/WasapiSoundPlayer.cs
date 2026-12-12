@@ -9,7 +9,7 @@ namespace WindowsPowerTools.Services
     /// WASAPI 共享模式播放（轮询方式）：
     /// 不使用事件回调，因此不会把客户端事件句柄交给音频引擎，
     /// 不需要音频引擎对客户端进程拥有 PROCESS_DUP_HANDLE 权限——
-    /// 在驱动开启 Ob 自我保护（只放行查询权限）时依然能正常出声。
+    /// 不需要音频引擎对客户端进程拥有 PROCESS_DUP_HANDLE 权限，兼容性更好。
     /// 通过 AUTOCONVERTPCM 让引擎自行把文件格式转换成混音格式。
     /// </summary>
     internal static class WasapiSoundPlayer

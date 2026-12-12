@@ -7,8 +7,8 @@ using System.Threading.Tasks;
 namespace WindowsPowerTools.Services
 {
     /// <summary>
-    /// 提示音播放：优先 WASAPI 轮询模式（不需要音频引擎对客户端进程的 PROCESS_DUP_HANDLE，
-    /// 驱动 Ob 自我保护开启时也能出声），失败再回退 winmm PlaySound，最后回退低频 Beep。
+    /// 提示音播放：优先 WASAPI 轮询模式（不需要音频引擎对客户端进程的 PROCESS_DUP_HANDLE），
+    /// 失败再回退 winmm PlaySound，最后回退低频 Beep。
     /// 播放统一放到后台线程，串行执行，避免阻塞界面。
     /// </summary>
     internal static class SoundService
@@ -51,7 +51,7 @@ namespace WindowsPowerTools.Services
                     return;
                 }
 
-                // 自我保护会阻止音频引擎访问本进程，改由不受保护的 rundll32 进程播放
+                // WASAPI 失败时改由独立进程（rundll32）播放，绕开进程权限限制
                 if (TryHelperProcess(path))
                 {
                     AppLog.Debug($"提示音：{Path.GetFileName(path)}（辅助进程）");
@@ -70,7 +70,7 @@ namespace WindowsPowerTools.Services
 
         /// <summary>
         /// 用 rundll32 在独立进程里加载 AntiCapture.dll 播放提示音：
-        /// 该进程不受驱动自我保护限制，音画正常且不依赖 PROCESS_DUP_HANDLE。
+        /// 该进程独立播放，不依赖 PROCESS_DUP_HANDLE 等进程权限。
         /// </summary>
         private static bool TryHelperProcess(string path)
         {

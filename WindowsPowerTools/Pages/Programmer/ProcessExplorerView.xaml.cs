@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using WindowsPowerTools.Controls;
 using WindowsPowerTools.Services;
+using WindowsPowerTools.Services.Programmer;
 
 namespace WindowsPowerTools.Pages.Programmer
 {
@@ -107,17 +108,29 @@ namespace WindowsPowerTools.Pages.Programmer
             // Delete 结束选中的进程；Ctrl+Delete 改用内核驱动结束
             ProcessTable.DeleteRequested += (_, e) => _ = DeleteSelectedAsync(e.UseDriver);
 
-            Loaded += (_, _) =>
-            {
-                StartRefreshTimer();
-                RefreshProcesses();
-            };
             Unloaded += (_, _) =>
             {
                 _refreshTimer?.Stop();
                 _searchTimer?.Stop();
                 CloseContextMenu();
             };
+        }
+
+        /// <summary>
+        /// 标签页切换时启用 / 暂停每秒刷新：隐藏的标签不枚举、不更新列表，
+        /// 避免后台遍历与界面重建持续占用 UI 线程。
+        /// </summary>
+        public void SetActive(bool active)
+        {
+            if (active)
+            {
+                StartRefreshTimer();
+                RefreshProcesses();
+            }
+            else
+            {
+                _refreshTimer?.Stop();
+            }
         }
 
         /// <summary>按当前语言刷新静态文案（表头与行内容由列表重建）。</summary>
@@ -176,7 +189,7 @@ namespace WindowsPowerTools.Pages.Programmer
                 RefreshButton.IsEnabled = false;
 
                 // 第一阶段：只取 PID 与名称，先让列表出现
-                List<ProcessBasic> basics = await Task.Run(ProcessInfoService.EnumerateBasics);
+                List<ProcessBasic> basics = await ProcessQueryService.EnumerateBasicsAsync();
 
                 var alive = new HashSet<uint>();
                 var processes = new List<ProcessInfo>(basics.Count);
@@ -209,7 +222,7 @@ namespace WindowsPowerTools.Pages.Programmer
                     }
                 }
 
-                bool protectionChanged = RefreshProtectedPids();
+                bool protectionChanged = await RefreshProtectedPidsAsync();
                 _all = processes;
                 ApplyFilter();
                 if (protectionChanged)
@@ -266,16 +279,8 @@ namespace WindowsPowerTools.Pages.Programmer
             List<(uint ProcessId, ProcessSnapshot Snapshot)> snapshots;
             try
             {
-                snapshots = await Task.Run(() =>
-                {
-                    var results = new List<(uint, ProcessSnapshot)>(pending.Count);
-                    foreach (ProcessInfo info in pending)
-                    {
-                        results.Add((info.ProcessId, ProcessInfoService.ReadSnapshot(info.ProcessId)));
-                    }
-
-                    return results;
-                });
+                snapshots = await ProcessQueryService.ReadSnapshotsAsync(
+                    pending.Select(info => info.ProcessId).ToList());
             }
             catch (Exception ex)
             {
@@ -326,26 +331,27 @@ namespace WindowsPowerTools.Pages.Programmer
         }
 
         /// <summary>信息弹窗里取消进程保护后，同步主列表的锁图标。</summary>
-        private void OnProcessProtectionChanged()
+        private async void OnProcessProtectionChanged()
         {
-            RefreshProtectedPids();
+            await RefreshProtectedPidsAsync();
             ProcessTable.RebuildRows();
         }
 
-        /// <summary>从驱动重新读取受保护进程集合；返回集合是否发生变化。</summary>
-        private bool RefreshProtectedPids()
+        /// <summary>从驱动重新读取受保护进程集合（后台查询）；返回集合是否发生变化。</summary>
+        private async Task<bool> RefreshProtectedPidsAsync()
         {
             HashSet<uint> previous = _protectedPids;
 
-            if (DriverClient.QueryProtectedProcesses(out List<uint> pidList, out _) ==
-                DriverCallState.Success)
+            (DriverCallState state, List<uint> pids) = await Task.Run(() =>
             {
-                _protectedPids = new HashSet<uint>(pidList);
-            }
-            else
-            {
-                _protectedPids = new HashSet<uint>();
-            }
+                DriverCallState result = DriverClient.QueryProtectedProcesses(
+                    out List<uint> list, out _);
+                return (result, list);
+            });
+
+            _protectedPids = state == DriverCallState.Success
+                ? new HashSet<uint>(pids)
+                : new HashSet<uint>();
 
             return !previous.SetEquals(_protectedPids);
         }
@@ -860,9 +866,9 @@ namespace WindowsPowerTools.Pages.Programmer
                 Icon = new FontIcon { Glyph = "\uE769", FontSize = 14 },
             };
             state.Items.Add(CreateMenuItem("ProcessMenuSuspend", "\uE769",
-                () => SetSuspendedMany(targets, true)));
+                () => _ = SetSuspendedManyAsync(targets, true)));
             state.Items.Add(CreateMenuItem("ProcessMenuResume", "\uE768",
-                () => SetSuspendedMany(targets, false)));
+                () => _ = SetSuspendedManyAsync(targets, false)));
             state.Items.Add(CreateMenuItem("ProcessMenuFreeze", "\uE9D9",
                 () => _ = SetFrozenManyAsync(targets, true)));
             state.Items.Add(CreateMenuItem("ProcessMenuThaw", "\uE945",
@@ -875,9 +881,9 @@ namespace WindowsPowerTools.Pages.Programmer
                 Icon = new FontIcon { Glyph = "\uE72E", FontSize = 14 },
             };
             critical.Items.Add(CreateMenuItem("ProcessMenuCriticalSet", null,
-                () => SetCriticalMany(targets, true)));
+                () => _ = SetCriticalManyAsync(targets, true)));
             critical.Items.Add(CreateMenuItem("ProcessMenuCriticalUnset", null,
-                () => SetCriticalMany(targets, false)));
+                () => _ = SetCriticalManyAsync(targets, false)));
             flyout.Items.Add(critical);
 
             var protect = new MenuFlyoutSubItem
@@ -1027,9 +1033,15 @@ namespace WindowsPowerTools.Pages.Programmer
             }
             else
             {
-                foreach (ProcessInfo process in targets)
+                Dictionary<uint, string> names = targets.ToDictionary(
+                    process => process.ProcessId, process => process.Name);
+
+                List<(uint ProcessId, bool Success, int Error)> results =
+                    await ProcessQueryService.TerminateManyAsync(
+                        targets.Select(process => process.ProcessId).ToList());
+
+                foreach ((uint processId, bool ok, int error) in results)
                 {
-                    (bool ok, int error) = ProcessInfoService.Terminate(process.ProcessId);
                     if (ok)
                     {
                         success++;
@@ -1037,7 +1049,8 @@ namespace WindowsPowerTools.Pages.Programmer
                     else
                     {
                         failed++;
-                        AppLog.Error($"结束进程失败：{process.Name} ({process.ProcessId})，错误码 {error}");
+                        AppLog.Error(
+                            $"结束进程失败：{names.GetValueOrDefault(processId)} ({processId})，错误码 {error}");
                     }
                 }
             }
@@ -1053,15 +1066,21 @@ namespace WindowsPowerTools.Pages.Programmer
             RefreshProcesses();
         }
 
-        /// <summary>批量暂停 / 恢复选中的进程。</summary>
-        private void SetSuspendedMany(List<ProcessInfo> targets, bool suspended)
+        /// <summary>批量暂停 / 恢复选中的进程（后台执行，避免逐个调用时卡住界面）。</summary>
+        private async Task SetSuspendedManyAsync(List<ProcessInfo> targets, bool suspended)
         {
             int success = 0;
             int failed = 0;
 
-            foreach (ProcessInfo process in targets)
+            Dictionary<uint, string> names = targets.ToDictionary(
+                process => process.ProcessId, process => process.Name);
+
+            List<(uint ProcessId, bool Success, int Status)> results =
+                await ProcessQueryService.SetSuspendedManyAsync(
+                    targets.Select(process => process.ProcessId).ToList(), suspended);
+
+            foreach ((uint processId, bool ok, int status) in results)
             {
-                (bool ok, int status) = ProcessInfoService.SetSuspended(process.ProcessId, suspended);
                 if (ok)
                 {
                     success++;
@@ -1069,7 +1088,8 @@ namespace WindowsPowerTools.Pages.Programmer
                 else
                 {
                     failed++;
-                    AppLog.Error($"{(suspended ? "暂停" : "运行")}进程失败：{process.Name} ({process.ProcessId})，状态 0x{status:X8}");
+                    AppLog.Error(
+                        $"{(suspended ? "暂停" : "运行")}进程失败：{names.GetValueOrDefault(processId)} ({processId})，状态 0x{status:X8}");
                 }
             }
 
@@ -1117,15 +1137,21 @@ namespace WindowsPowerTools.Pages.Programmer
                 failed));
         }
 
-        /// <summary>批量设置 / 取消关键进程。</summary>
-        private void SetCriticalMany(List<ProcessInfo> targets, bool critical)
+        /// <summary>批量设置 / 取消关键进程（后台执行）。</summary>
+        private async Task SetCriticalManyAsync(List<ProcessInfo> targets, bool critical)
         {
             int success = 0;
             int failed = 0;
 
-            foreach (ProcessInfo process in targets)
+            Dictionary<uint, string> names = targets.ToDictionary(
+                process => process.ProcessId, process => process.Name);
+
+            List<(uint ProcessId, bool Success, int Status)> results =
+                await ProcessQueryService.SetCriticalManyAsync(
+                    targets.Select(process => process.ProcessId).ToList(), critical);
+
+            foreach ((uint processId, bool ok, int status) in results)
             {
-                (bool ok, int status) = ProcessInfoService.SetCritical(process.ProcessId, critical);
                 if (ok)
                 {
                     success++;
@@ -1133,7 +1159,8 @@ namespace WindowsPowerTools.Pages.Programmer
                 else
                 {
                     failed++;
-                    AppLog.Error($"{(critical ? "设置" : "取消")}关键进程失败：{process.Name} ({process.ProcessId})，状态 0x{status:X8}");
+                    AppLog.Error(
+                        $"{(critical ? "设置" : "取消")}关键进程失败：{names.GetValueOrDefault(processId)} ({processId})，状态 0x{status:X8}");
                 }
             }
 

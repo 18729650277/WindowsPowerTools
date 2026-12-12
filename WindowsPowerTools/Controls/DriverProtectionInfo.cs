@@ -18,6 +18,10 @@ namespace WindowsPowerTools.Controls
     /// </summary>
     internal static class DriverProtectionInfo
     {
+        /// <summary>当前受保护的文件 / 文件夹路径（含过滤器与内核霸占两种方式）。</summary>
+        private static string[] CurrentProtectedPaths() =>
+            AppSettings.ProtectedFileRules.Select(rule => rule.Path).ToArray();
+
         /// <summary>把信息按钮接到弹窗上；<paramref name="viewPath"/> 负责跳转到指定路径。</summary>
         public static void Attach(Button anchor, Action<string> viewPath)
         {
@@ -105,7 +109,7 @@ namespace WindowsPowerTools.Controls
 
             DriverCallState state = DriverClient.QueryProtectedProcesses(
                 out List<uint> pids, out _);
-            string[] paths = AppSettings.ProtectedFilePaths.ToArray();
+            string[] paths = CurrentProtectedPaths();
 
             // 两类都没有时才显示空状态：避免出现「进程有 1 个」同时又说「没有保护」
             if (pids.Count == 0 && paths.Length == 0)
@@ -317,7 +321,7 @@ namespace WindowsPowerTools.Controls
                 MaxWidth = 560,
             };
 
-            string[] paths = protectedPaths ?? AppSettings.ProtectedFilePaths.ToArray();
+            string[] paths = protectedPaths ?? CurrentProtectedPaths();
             panel.Children.Add(new TextBlock
             {
                 Text = string.Format(Localization.T("DriverProtectInfoTitle"), paths.Length),

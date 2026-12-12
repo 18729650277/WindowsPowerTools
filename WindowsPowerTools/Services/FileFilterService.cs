@@ -22,11 +22,40 @@ namespace WindowsPowerTools.Services
         private const uint IoctlRemovePath = 0x00222044;   // 0x811
         private const uint IoctlClearPaths = 0x00222048;   // 0x812
         private const uint IoctlQueryCount = 0x0022204C;   // 0x813
+        private const uint IoctlOccupy = 0x002220A0;       // 0x828
+        private const uint IoctlRelease = 0x002220A4;      // 0x829
+
+        /// <summary>霸占请求里的「目标是目录」标记（与驱动 WPT_FILE_FLAG_DIRECTORY 一致）。</summary>
+        private const uint FlagDirectory = 0x100;
 
         private const uint GenericRead = 0x80000000;
         private const uint GenericWrite = 0x40000000;
         private const uint FileShareReadWrite = 0x00000003;
         private const uint OpenExisting = 3;
+
+        /// <summary>文件保护方式。</summary>
+        public enum ProtectMode
+        {
+            /// <summary>过滤器：驱动在 I/O 回调里按权限位拒绝操作。</summary>
+            Filter,
+
+            /// <summary>内核霸占：驱动以受限共享模式常驻持有句柄。</summary>
+            Occupy,
+        }
+
+        /// <summary>要拦截的操作（与驱动 WPT_FILE_PERM_* 一致）。</summary>
+        [Flags]
+        public enum ProtectPermissions
+        {
+            None = 0,
+            Read = 0x1,
+            Write = 0x2,
+            Delete = 0x4,
+            Rename = 0x8,
+
+            /// <summary>默认：写、删除、重命名（允许读取）。</summary>
+            Default = Write | Delete | Rename,
+        }
 
         public enum LoadState
         {
@@ -121,9 +150,9 @@ namespace WindowsPowerTools.Services
         {
             string candidate = NormalizeUserPath(path);
 
-            foreach (string item in AppSettings.ProtectedFilePaths)
+            foreach (ProtectedPathRule rule in AppSettings.ProtectedFileRules)
             {
-                string protectedPath = NormalizeUserPath(item);
+                string protectedPath = NormalizeUserPath(rule.Path);
                 if (protectedPath.Length == 0)
                 {
                     continue;
@@ -149,9 +178,9 @@ namespace WindowsPowerTools.Services
             string? best = null;
             int bestLength = -1;
 
-            foreach (string item in AppSettings.ProtectedFilePaths)
+            foreach (ProtectedPathRule rule in AppSettings.ProtectedFileRules)
             {
-                string protectedPath = NormalizeUserPath(item);
+                string protectedPath = NormalizeUserPath(rule.Path);
                 if (protectedPath.Length == 0)
                 {
                     continue;
@@ -162,7 +191,7 @@ namespace WindowsPowerTools.Services
                 {
                     if (protectedPath.Length > bestLength)
                     {
-                        best = item;
+                        best = rule.Path;
                         bestLength = protectedPath.Length;
                     }
                 }
@@ -175,49 +204,80 @@ namespace WindowsPowerTools.Services
         public static bool IsExactProtectedPath(string path)
         {
             string normalized = NormalizeUserPath(path);
-            return AppSettings.ProtectedFilePaths.Any(
-                item => NormalizeUserPath(item).Equals(normalized, StringComparison.OrdinalIgnoreCase));
+            return AppSettings.ProtectedFileRules.Any(
+                rule => NormalizeUserPath(rule.Path).Equals(normalized, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>保护一个文件或文件夹，成功后写入设置持久化。</summary>
-        public static bool ProtectPath(string path, out int errorCode, out string errorMessage)
+        /// <summary>路径对应的保护规则；未登记时返回 null。</summary>
+        public static ProtectedPathRule? FindRule(string path)
+        {
+            string normalized = NormalizeUserPath(path);
+            return AppSettings.ProtectedFileRules.FirstOrDefault(
+                rule => NormalizeUserPath(rule.Path).Equals(normalized, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// 保护一个文件或文件夹（过滤器或内核霸占），成功后写入设置持久化。
+        /// 同一路径切换方式时先清掉另一种，避免残留过滤规则或霸占句柄。
+        /// </summary>
+        public static bool ProtectPath(
+            string path,
+            ProtectMode mode,
+            ProtectPermissions permissions,
+            out int errorCode,
+            out string errorMessage)
         {
             errorCode = 0;
             errorMessage = string.Empty;
 
+            int bits = (int)permissions & ProtectedPathRule.AllPermissions;
+            if (bits == 0)
+            {
+                errorCode = 87;
+                errorMessage = "至少需要选择一项要拦截的操作";
+                return false;
+            }
+
             string normalized = NormalizeUserPath(path);
-            if (!SendPath(IoctlAddPath, normalized, out errorCode, out errorMessage))
+
+            // 清理同一路径上另一种方式的残留（切模式 / 改权限都重新下发）
+            RemoveFromDriver(normalized);
+
+            bool ok = mode == ProtectMode.Occupy
+                ? SendOccupyRequest(IoctlOccupy, normalized, (uint)bits, out errorCode, out errorMessage)
+                : SendProtectPath(normalized, bits, out errorCode, out errorMessage);
+
+            if (!ok)
             {
                 return false;
             }
 
-            AppSettings.AddProtectedFilePath(normalized);
+            AppSettings.SetProtectedFileRule(
+                normalized,
+                mode == ProtectMode.Occupy ? ProtectedPathRule.ModeOccupy : ProtectedPathRule.ModeFilter,
+                bits);
             return true;
         }
 
-        /// <summary>取消保护一个文件或文件夹，成功后从设置中移除。</summary>
+        /// <summary>取消保护一个文件或文件夹（过滤器与霸占同时清理），成功后从设置中移除。</summary>
         public static bool UnprotectPath(string path, out int errorCode, out string errorMessage)
         {
             errorCode = 0;
             errorMessage = string.Empty;
 
             string normalized = NormalizeUserPath(path);
-            if (!AppSettings.ProtectedFilePaths.Any(
-                    item => NormalizeUserPath(item).Equals(normalized, StringComparison.OrdinalIgnoreCase)))
+            if (!AppSettings.ProtectedFileRules.Any(
+                    rule => NormalizeUserPath(rule.Path).Equals(normalized, StringComparison.OrdinalIgnoreCase)))
             {
                 return false;
             }
 
-            if (IsRunning())
-            {
-                SendPath(IoctlRemovePath, normalized, out errorCode, out errorMessage);
-            }
-
-            AppSettings.RemoveProtectedFilePath(normalized);
+            RemoveFromDriver(normalized);
+            AppSettings.RemoveProtectedFileRule(normalized);
             return true;
         }
 
-        /// <summary>清除全部文件保护。</summary>
+        /// <summary>清除全部文件保护（过滤器规则 + 霸占句柄）。</summary>
         public static void ClearProtection()
         {
             if (IsRunning())
@@ -225,18 +285,32 @@ namespace WindowsPowerTools.Services
                 Send(IoctlClearPaths, Array.Empty<byte>(), 0, out _, out _);
             }
 
-            AppSettings.ClearProtectedFilePaths();
+            AppSettings.ClearProtectedFileRules();
         }
 
-        /// <summary>把设置中保存的保护路径重新下发给驱动（驱动重新加载后恢复保护）。</summary>
+        /// <summary>把设置中保存的保护规则重新下发给驱动（驱动重新加载后恢复保护）。</summary>
         public static void ReapplySavedPaths()
         {
             // 取快照：下发过程中界面可能同时增删保护项
-            string[] paths = AppSettings.ProtectedFilePaths.ToArray();
-            foreach (string path in paths)
+            ProtectedPathRule[] rules = AppSettings.ProtectedFileRules.ToArray();
+            foreach (ProtectedPathRule rule in rules)
             {
-                SendPath(IoctlAddPath, path, out _, out _);
+                if (rule.Mode == ProtectedPathRule.ModeOccupy)
+                {
+                    SendOccupyRequest(IoctlOccupy, rule.Path, (uint)rule.Permissions, out _, out _);
+                }
+                else
+                {
+                    SendProtectPath(rule.Path, rule.Permissions, out _, out _);
+                }
             }
+        }
+
+        /// <summary>把同一路径从驱动的过滤器列表与霸占列表中都移除（驱动未加载时静默失败）。</summary>
+        private static void RemoveFromDriver(string userPath)
+        {
+            SendPath(IoctlRemovePath, userPath, out _, out _);
+            SendOccupyRequest(IoctlRelease, userPath, 0, out _, out _);
         }
 
         private static string NormalizeUserPath(string path)
@@ -304,6 +378,60 @@ namespace WindowsPowerTools.Services
             byte[] input = new byte[4 + pathBytes.Length + 2];
             BitConverter.TryWriteBytes(input.AsSpan(0, 4), (uint)ntPath.Length);
             Buffer.BlockCopy(pathBytes, 0, input, 4, pathBytes.Length);
+
+            return Send(ioctl, input, 0, out errorCode, out errorMessage);
+        }
+
+        /// <summary>下发「添加保护路径 + 权限位」（PathChars + Permissions + 路径）。</summary>
+        private static bool SendProtectPath(
+            string userPath, int permissions, out int errorCode, out string errorMessage)
+        {
+            if (!TryToNtPath(userPath, out string ntPath))
+            {
+                errorCode = 3;
+                errorMessage = "无法解析路径对应的卷设备";
+                return false;
+            }
+
+            byte[] pathBytes = Encoding.Unicode.GetBytes(ntPath);
+            byte[] input = new byte[8 + pathBytes.Length + 2];
+            BitConverter.TryWriteBytes(input.AsSpan(0, 4), (uint)ntPath.Length);
+            BitConverter.TryWriteBytes(
+                input.AsSpan(4, 4), (uint)(permissions & ProtectedPathRule.AllPermissions));
+            Buffer.BlockCopy(pathBytes, 0, input, 8, pathBytes.Length);
+
+            return Send(IoctlAddPath, input, 0, out errorCode, out errorMessage);
+        }
+
+        /// <summary>下发内核霸占 / 释放（PathChars + Flags + 路径）。</summary>
+        private static bool SendOccupyRequest(
+            uint ioctl,
+            string userPath,
+            uint permissions,
+            out int errorCode,
+            out string errorMessage)
+        {
+            errorCode = 0;
+            errorMessage = string.Empty;
+
+            if (!TryToNtPath(userPath, out string ntPath))
+            {
+                errorCode = 3;
+                errorMessage = "无法解析路径对应的卷设备";
+                return false;
+            }
+
+            uint flags = permissions & (uint)ProtectedPathRule.AllPermissions;
+            if (Directory.Exists(userPath))
+            {
+                flags |= FlagDirectory;
+            }
+
+            byte[] pathBytes = Encoding.Unicode.GetBytes(ntPath);
+            byte[] input = new byte[8 + pathBytes.Length + 2];
+            BitConverter.TryWriteBytes(input.AsSpan(0, 4), (uint)ntPath.Length);
+            BitConverter.TryWriteBytes(input.AsSpan(4, 4), flags);
+            Buffer.BlockCopy(pathBytes, 0, input, 8, pathBytes.Length);
 
             return Send(ioctl, input, 0, out errorCode, out errorMessage);
         }

@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,6 +11,7 @@ using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using WindowsPowerTools.Controls;
 using WindowsPowerTools.Services;
+using WindowsPowerTools.Services.Programmer;
 
 namespace WindowsPowerTools.Pages.Programmer
 {
@@ -22,10 +22,6 @@ namespace WindowsPowerTools.Pages.Programmer
     /// </summary>
     public sealed partial class ThreadExplorerView : UserControl
     {
-        private const uint ThreadTerminateAccess = 0x0001;
-        private const uint ProcessQueryInformation = 0x0400;
-        private const uint ProcessVmRead = 0x0010;
-
         private readonly List<ThreadRow> _rows = new();
 
         private uint _processId;
@@ -146,12 +142,7 @@ namespace WindowsPowerTools.Pages.Programmer
             try
             {
                 (DriverCallState state, List<ThreadEntry> threads, int total, int status) =
-                    await Task.Run(() =>
-                    {
-                        DriverCallState result = DriverClient.EnumerateThreads(
-                            processId, out List<ThreadEntry> list, out int count, out int code);
-                        return (result, list, count, code);
-                    });
+                    await ThreadQueryService.EnumerateAsync(processId);
 
                 if (state == DriverCallState.NotLoaded)
                 {
@@ -391,8 +382,8 @@ namespace WindowsPowerTools.Pages.Programmer
         {
             ThreadEntry entry = row.Entry;
 
-            (ulong stackLimit, ulong stackBase) = await Task.Run(
-                () => TryGetThreadStack(_processId, entry.TebBaseAddress));
+            (ulong stackLimit, ulong stackBase) = await ThreadQueryService.GetStackRangeAsync(
+                _processId, entry.TebBaseAddress);
             bool hasStack = stackBase > stackLimit && stackLimit >= 0x10000;
 
             var panel = new StackPanel { Spacing = 8 };
@@ -468,8 +459,8 @@ namespace WindowsPowerTools.Pages.Programmer
 
         private async Task JumpToMemoryAsync(ThreadEntry entry)
         {
-            (ulong limit, ulong based) = await Task.Run(
-                () => TryGetThreadStack(_processId, entry.TebBaseAddress));
+            (ulong limit, ulong based) = await ThreadQueryService.GetStackRangeAsync(
+                _processId, entry.TebBaseAddress);
             (ulong start, ulong end) = ComputeJumpRange(entry, limit, based);
             JumpToMemoryRequested?.Invoke(_processId, start, end);
         }
@@ -503,51 +494,6 @@ namespace WindowsPowerTools.Pages.Programmer
             }
 
             return (start, viewEnd);
-        }
-
-        /// <summary>从 TEB 读取线程栈的 StackBase / StackLimit（NT_TIB 偏移 0x08 / 0x10）。</summary>
-        private static (ulong StackLimit, ulong StackBase) TryGetThreadStack(
-            uint processId, ulong teb)
-        {
-            if (teb < 0x10000)
-            {
-                return (0, 0);
-            }
-
-            nint process = OpenProcess(
-                ProcessQueryInformation | ProcessVmRead, false, processId);
-            if (process == 0)
-            {
-                return (0, 0);
-            }
-
-            try
-            {
-                if (!ReadProcessMemory(
-                        process, (nint)(long)(teb + 0x08), out ulong stackBase, 8, out _))
-                {
-                    return (0, 0);
-                }
-
-                if (!ReadProcessMemory(
-                        process, (nint)(long)(teb + 0x10), out ulong stackLimit, 8, out _))
-                {
-                    return (0, 0);
-                }
-
-                // 合法性检查：栈限制低于栈基址，且大小不超过 64 MB
-                if (stackLimit < 0x10000 || stackBase <= stackLimit
-                    || stackBase - stackLimit > 0x4000000)
-                {
-                    return (0, 0);
-                }
-
-                return (stackLimit, stackBase);
-            }
-            finally
-            {
-                CloseHandle(process);
-            }
         }
 
         // ------------------------------------------------------------------
@@ -615,12 +561,9 @@ namespace WindowsPowerTools.Pages.Programmer
                     if (useKernel)
                     {
                         // 先由驱动解除本驱动对该线程的保护，再由用户态结束
-                        (DriverCallState state, bool before, int status) = await Task.Run(() =>
-                        {
-                            DriverCallState result = DriverClient.PrepareThreadTerminate(
-                                _processId, row.Entry.ThreadId, out bool protectedBefore, out int code);
-                            return (result, protectedBefore, code);
-                        });
+                        (DriverCallState state, bool before, int status) =
+                            await ThreadQueryService.PrepareTerminateAsync(
+                                _processId, row.Entry.ThreadId);
 
                         if (state == DriverCallState.NotLoaded)
                         {
@@ -638,14 +581,14 @@ namespace WindowsPowerTools.Pages.Programmer
                         wasProtected = before;
                     }
 
-                    (bool terminated, int error) = await Task.Run(
-                        () => TerminateNative(row.Entry.ThreadId));
+                    (bool terminated, int error) =
+                        await ThreadQueryService.TerminateAsync(row.Entry.ThreadId);
 
                     if (!terminated && useKernel && wasProtected)
                     {
                         // 结束失败时恢复原来的保护状态
-                        await Task.Run(() =>
-                            DriverClient.SetThreadProtected(_processId, row.Entry.ThreadId, true, out _));
+                        await ThreadQueryService.SetProtectedAsync(
+                            _processId, row.Entry.ThreadId, true);
                     }
 
                     if (terminated)
@@ -708,30 +651,6 @@ namespace WindowsPowerTools.Pages.Programmer
             }
         }
 
-        /// <summary>用户态结束线程；成功返回 true，失败返回 Win32 错误码。</summary>
-        private static (bool Terminated, int Error) TerminateNative(uint threadId)
-        {
-            nint handle = OpenThread(ThreadTerminateAccess, false, threadId);
-            if (handle == 0)
-            {
-                return (false, Marshal.GetLastWin32Error());
-            }
-
-            try
-            {
-                if (!TerminateThread(handle, 0))
-                {
-                    return (false, Marshal.GetLastWin32Error());
-                }
-
-                return (true, 0);
-            }
-            finally
-            {
-                CloseHandle(handle);
-            }
-        }
-
         // ------------------------------------------------------------------
         // 保护 / 取消保护
         // ------------------------------------------------------------------
@@ -761,36 +680,10 @@ namespace WindowsPowerTools.Pages.Programmer
             try
             {
                 (DriverCallState state, List<uint> applied, int failed, int lastStatus) =
-                    await Task.Run(() =>
-                    {
-                        var appliedIds = new List<uint>();
-                        int failures = 0;
-                        int lastCode = 0;
-                        DriverCallState result = DriverCallState.Success;
-
-                        foreach (ThreadRow row in rows)
-                        {
-                            result = DriverClient.SetThreadProtected(
-                                _processId, row.Entry.ThreadId, protect, out int status);
-
-                            if (result == DriverCallState.Success)
-                            {
-                                appliedIds.Add(row.Entry.ThreadId);
-                            }
-                            else
-                            {
-                                failures++;
-                                lastCode = status;
-
-                                if (result == DriverCallState.NotLoaded)
-                                {
-                                    break;
-                                }
-                            }
-                        }
-
-                        return (result, appliedIds, failures, lastCode);
-                    });
+                    await ThreadQueryService.SetProtectedManyAsync(
+                        _processId,
+                        rows.Select(row => row.Entry.ThreadId).ToList(),
+                        protect);
 
                 if (state == DriverCallState.NotLoaded && applied.Count == 0)
                 {
@@ -853,27 +746,6 @@ namespace WindowsPowerTools.Pages.Programmer
             uint.TryParse(
                 text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out processId)
             && processId != 0;
-
-        // ------------------------------------------------------------------
-        // Win32
-        // ------------------------------------------------------------------
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern nint OpenThread(uint desiredAccess, bool inheritHandle, uint threadId);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool TerminateThread(nint threadHandle, uint exitCode);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern nint OpenProcess(
-            uint desiredAccess, bool inheritHandle, uint processId);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool ReadProcessMemory(
-            nint process, nint baseAddress, out ulong buffer, nint size, out nint bytesRead);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(nint handle);
 
         // ------------------------------------------------------------------
         // 行数据

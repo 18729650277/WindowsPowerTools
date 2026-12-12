@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -20,6 +20,7 @@ using Windows.System;
 using Windows.UI.Core;
 using WindowsPowerTools.Controls;
 using WindowsPowerTools.Services;
+using WindowsPowerTools.Services.Programmer;
 
 namespace WindowsPowerTools.Pages.Programmer
 {
@@ -260,7 +261,8 @@ namespace WindowsPowerTools.Pages.Programmer
             CutKernelBadgeText.Text = Localization.T("FileKernelBadge");
             PasteKernelBadgeText.Text = Localization.T("FileKernelBadge");
             NewKernelBadgeText.Text = Localization.T("FileKernelBadge");
-            ProtectSelectedItem.Text = Localization.T("FileProtectMenu");
+            ProtectFilterItem.Text = Localization.T("FileProtectFilterMenu");
+            ProtectOccupyItem.Text = Localization.T("FileProtectOccupyMenu");
             UnprotectSelectedItem.Text = Localization.T("FileUnprotectMenu");
             ClearProtectionItem.Text = Localization.T("FileProtectClear");
             CutModeLabel.Text = Localization.T("FileCutModeLabel");
@@ -323,7 +325,7 @@ namespace WindowsPowerTools.Pages.Programmer
             else
             {
                 // 驱动可能在其他页面或外部被加载：重新下发一次保存的保护路径
-                if (FileFilterService.IsRunning() && AppSettings.ProtectedFilePaths.Count > 0)
+                if (FileFilterService.IsRunning() && AppSettings.ProtectedFileRules.Count > 0)
                 {
                     _ = Task.Run(FileFilterService.ReapplySavedPaths);
                 }
@@ -758,7 +760,10 @@ namespace WindowsPowerTools.Pages.Programmer
             List<FileRecord> records;
             try
             {
-                records = await Task.Run(() => EnumerateDirectory(fullPath));
+                // 目录遍历在后台完成，界面只把结果转成行数据
+                List<FileEntry> entries = await FileQueryService.EnumerateAsync(fullPath);
+                records = entries.ConvertAll(entry => new FileRecord(
+                    entry.FullPath, entry.Name, entry.IsDirectory, entry.Size, entry.Modified));
             }
             catch (Exception ex)
             {
@@ -1094,46 +1099,6 @@ namespace WindowsPowerTools.Pages.Programmer
             EmptyText.Visibility = _records.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateStatus();
-        }
-
-        private static List<FileRecord> EnumerateDirectory(string path)
-        {
-            var records = new List<FileRecord>();
-            var directory = new DirectoryInfo(path);
-
-            foreach (FileSystemInfo info in directory.EnumerateFileSystemInfos())
-            {
-                try
-                {
-                    bool isDirectory =
-                        (info.Attributes & System.IO.FileAttributes.Directory) != 0;
-                    long size = 0;
-                    if (!isDirectory && info is FileInfo file)
-                    {
-                        size = file.Length;
-                    }
-
-                    records.Add(new FileRecord(
-                        info.FullName, info.Name, isDirectory, size, info.LastWriteTime));
-                }
-                catch (Exception ex) when (
-                    ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-                {
-                    // 单个项目读取失败（权限 / 路径失效）时跳过，不影响其他项目
-                }
-            }
-
-            records.Sort((left, right) =>
-            {
-                if (left.IsDirectory != right.IsDirectory)
-                {
-                    return left.IsDirectory ? -1 : 1;
-                }
-
-                return string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase);
-            });
-
-            return records;
         }
 
         private void UpdateNavigationState()
@@ -1836,7 +1801,14 @@ namespace WindowsPowerTools.Pages.Programmer
 
             flyout.Items.Add(CreateMenuItem("FileDelete", "\uE74D", () => _ = DeleteSelectedAsync(useDriver: false)));
             flyout.Items.Add(new MenuFlyoutSeparator());
-            flyout.Items.Add(CreateMenuItem("FileProtectMenu", "\uE72E", () => _ = ProtectSelectedAsync()));
+            flyout.Items.Add(CreateMenuItem(
+                "FileProtectFilterMenu",
+                "\uE72E",
+                () => _ = ProtectSelectedAsync(FileFilterService.ProtectMode.Filter)));
+            flyout.Items.Add(CreateMenuItem(
+                "FileProtectOccupyMenu",
+                "\uE72E",
+                () => _ = ProtectSelectedAsync(FileFilterService.ProtectMode.Occupy)));
             flyout.Items.Add(CreateMenuItem("FileUnprotectMenu", "\uE785", () => _ = UnprotectSelectedAsync()));
         }
 
@@ -4927,13 +4899,17 @@ namespace WindowsPowerTools.Pages.Programmer
         // 文件保护（微过滤器）
         // ------------------------------------------------------------------
 
-        private async void ProtectSelected_Click(object sender, RoutedEventArgs e) => await ProtectSelectedAsync();
+        private async void ProtectFilter_Click(object sender, RoutedEventArgs e) =>
+            await ProtectSelectedAsync(FileFilterService.ProtectMode.Filter);
+
+        private async void ProtectOccupy_Click(object sender, RoutedEventArgs e) =>
+            await ProtectSelectedAsync(FileFilterService.ProtectMode.Occupy);
 
         /// <summary>保护操作实际作用的路径：数据流视图统一指向宿主文件。</summary>
         private string GetProtectionPath(FileRecord record) =>
             IsAdsView && _adsHostFile is not null ? _adsHostFile : record.FullPath;
 
-        private async Task ProtectSelectedAsync()
+        private async Task ProtectSelectedAsync(FileFilterService.ProtectMode mode)
         {
             if (IsArchiveView)
             {
@@ -4952,6 +4928,14 @@ namespace WindowsPowerTools.Pages.Programmer
                 return;
             }
 
+            // 两种方式都先询问要拦截哪些操作（默认允许读取）
+            (bool confirmed, FileFilterService.ProtectPermissions permissions) =
+                await AskProtectPermissionsAsync(mode);
+            if (!confirmed)
+            {
+                return;
+            }
+
             // 数据流视图：保护宿主文件（过滤器按文件路径生效）
             List<string> paths = selected
                 .Select(GetProtectionPath)
@@ -4964,7 +4948,7 @@ namespace WindowsPowerTools.Pages.Programmer
                 string? error = null;
                 foreach (string path in paths)
                 {
-                    if (FileFilterService.ProtectPath(path, out _, out string message))
+                    if (FileFilterService.ProtectPath(path, mode, permissions, out _, out string message))
                     {
                         success++;
                     }
@@ -4978,12 +4962,17 @@ namespace WindowsPowerTools.Pages.Programmer
                 return (success, failure, error);
             });
 
-            AppLog.Operation($"文件保护：成功 {ok}，失败 {failed}");
+            AppLog.Operation(
+                $"文件保护（{(mode == FileFilterService.ProtectMode.Occupy ? "内核霸占" : "过滤器")}）：成功 {ok}，失败 {failed}");
             FileTable.RebuildRows();
 
             if (failed == 0)
             {
-                ToastService.Show(string.Format(Localization.T("FileProtectDone"), ok));
+                ToastService.Show(string.Format(
+                    Localization.T(mode == FileFilterService.ProtectMode.Occupy
+                        ? "FileOccupyDone"
+                        : "FileProtectDone"),
+                    ok));
             }
             else
             {
@@ -4993,6 +4982,109 @@ namespace WindowsPowerTools.Pages.Programmer
                     failed,
                     firstError ?? Localization.T("FileUnknownError")));
             }
+        }
+
+        /// <summary>
+        /// 询问要拦截哪些操作：
+        /// 过滤器 = 禁止读 / 禁止写 / 禁止删除 / 禁止重命名（默认只关掉「禁止读」）；
+        /// 内核霸占 = 禁止读 / 禁止写 / 禁止删除&amp;禁止重命名。
+        /// </summary>
+        private async Task<(bool Confirmed, FileFilterService.ProtectPermissions Permissions)>
+            AskProtectPermissionsAsync(FileFilterService.ProtectMode mode)
+        {
+            bool occupy = mode == FileFilterService.ProtectMode.Occupy;
+
+            var readBox = new CheckBox
+            {
+                Content = Localization.T("FileProtectPermRead"),
+                IsChecked = false,
+            };
+            var writeBox = new CheckBox
+            {
+                Content = Localization.T("FileProtectPermWrite"),
+                IsChecked = true,
+            };
+            var deleteBox = new CheckBox
+            {
+                Content = Localization.T(occupy
+                    ? "FileProtectPermDeleteRename"
+                    : "FileProtectPermDelete"),
+                IsChecked = true,
+            };
+
+            // 霸占只能按共享模式整体控制，删除与重命名合并为一个选项
+            CheckBox? renameBox = occupy
+                ? null
+                : new CheckBox
+                {
+                    Content = Localization.T("FileProtectPermRename"),
+                    IsChecked = true,
+                };
+
+            var panel = new StackPanel { Spacing = 8 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = Localization.T(occupy ? "FileProtectOccupyHint" : "FileProtectFilterHint"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            panel.Children.Add(readBox);
+            panel.Children.Add(writeBox);
+            panel.Children.Add(deleteBox);
+            if (renameBox is not null)
+            {
+                panel.Children.Add(renameBox);
+            }
+
+            var dialog = new ContentDialog
+            {
+                RequestedTheme = AppSettings.Theme,
+                XamlRoot = XamlRoot,
+                Title = Localization.T(occupy ? "FileProtectOccupyTitle" : "FileProtectFilterTitle"),
+                Content = new ScrollViewer { Content = panel, MaxHeight = 420 },
+                PrimaryButtonText = Localization.T("FileProtectApply"),
+                CloseButtonText = Localization.T("WindowCancel"),
+                DefaultButton = ContentDialogButton.Primary,
+            };
+
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return (false, FileFilterService.ProtectPermissions.None);
+            }
+
+            bool rename = renameBox is null
+                ? deleteBox.IsChecked == true
+                : renameBox.IsChecked == true;
+
+            FileFilterService.ProtectPermissions permissions = FileFilterService.ProtectPermissions.None;
+            if (readBox.IsChecked == true)
+            {
+                permissions |= FileFilterService.ProtectPermissions.Read;
+            }
+
+            if (writeBox.IsChecked == true)
+            {
+                permissions |= FileFilterService.ProtectPermissions.Write;
+            }
+
+            if (deleteBox.IsChecked == true)
+            {
+                permissions |= FileFilterService.ProtectPermissions.Delete;
+            }
+
+            if (rename)
+            {
+                permissions |= FileFilterService.ProtectPermissions.Rename;
+            }
+
+            if (permissions == FileFilterService.ProtectPermissions.None)
+            {
+                await ShowMessageAsync(
+                    Localization.T("FileProtectFilterTitle"),
+                    Localization.T("FileProtectNeedPermission"));
+                return (false, FileFilterService.ProtectPermissions.None);
+            }
+
+            return (true, permissions);
         }
 
         private async void UnprotectSelected_Click(object sender, RoutedEventArgs e) => await UnprotectSelectedAsync();

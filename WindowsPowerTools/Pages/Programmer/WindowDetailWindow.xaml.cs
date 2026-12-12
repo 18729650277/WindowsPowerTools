@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using WindowsPowerTools.Services;
+using WindowsPowerTools.Services.Programmer;
 
 namespace WindowsPowerTools.Pages.Programmer
 {
@@ -80,7 +81,7 @@ namespace WindowsPowerTools.Pages.Programmer
         }
 
         /// <summary>重新读取目标窗口信息；窗口已关闭时只保留提示。</summary>
-        private void Refresh()
+        private async void Refresh()
         {
             if (!WindowInfoService.IsWindow(_handle))
             {
@@ -91,7 +92,7 @@ namespace WindowsPowerTools.Pages.Programmer
                 return;
             }
 
-            WindowDetails details = WindowInfoService.GetDetails(_handle);
+            WindowDetails details = await WindowQueryService.GetDetailsAsync(_handle);
             SubtitleText.Text = BuildSubtitle(details);
             RebuildFields(details);
             SetStatus(details);

@@ -21,14 +21,6 @@ namespace WindowsPowerTools.Services
 
         private static int _started;
 
-        // 主程序创建的“看门狗已拿到目标句柄”事件，必须在开启自我保护之前等待
-        private static nint _readyEvent;
-
-        // 看门狗侧：提前打开的目标进程句柄与调试对象（保护开启后仍有效）
-        private static nint _targetProcessHandle;
-        private static nint _debugObjectHandle;
-        private static nint _readySignal;
-
         /// <summary>
         /// 是否允许启动看门狗：只有主实例才设置。
         /// 强制删除助手等临时进程不设，避免它退出时误停主程序正在使用的驱动。
@@ -50,68 +42,6 @@ namespace WindowsPowerTools.Services
             }
 
             return false;
-        }
-
-        /// <summary>主程序是否已创建“句柄就绪”事件（仅主程序为 true）。</summary>
-        public static bool WaitingForTargetHandle => _readyEvent != 0;
-
-        private static string ReadyEventName(int pid) =>
-            $@"Local\WindowsPowerTools.WatchdogReady.{pid}";
-
-        /// <summary>
-        /// 看门狗：在目标进程开启自我保护之前先打开它的句柄。
-        /// 驱动只会在“创建句柄”时剥离权限，已经拿到的句柄不受影响，
-        /// 因此之后仍可用它附加调试器、写崩溃转储。
-        /// </summary>
-        public static bool OpenTargetProcess(int targetPid)
-        {
-            if (_targetProcessHandle != 0)
-            {
-                return true;
-            }
-
-            // 主程序可能刚启动尚未完全初始化，短暂重试
-            for (int attempt = 0; attempt < 20 && _targetProcessHandle == 0; attempt++)
-            {
-                _targetProcessHandle = OpenProcess(ProcessAllAccess, false, (uint)targetPid);
-                if (_targetProcessHandle == 0)
-                {
-                    Thread.Sleep(50);
-                }
-            }
-
-            // 无论是否成功都通知主程序，避免它一直等到超时才开启自我保护
-            _readySignal = OpenEventW(EventModifyState, false, ReadyEventName(targetPid));
-            if (_readySignal != 0)
-            {
-                SetEvent(_readySignal);
-            }
-
-            if (_targetProcessHandle == 0)
-            {
-                AppLog.Error($"驱动看门狗：提前打开主程序失败（{Marshal.GetLastWin32Error()}）");
-                return false;
-            }
-
-            AppLog.Debug($"驱动看门狗：已提前持有主程序句柄（PID {targetPid}）");
-            return true;
-        }
-
-        /// <summary>
-        /// 主程序：开启自我保护前等待看门狗先拿到句柄。
-        /// 超时也继续，避免看门狗启动失败导致程序无法加保护。
-        /// </summary>
-        public static void WaitForTargetHandleOpened(int timeoutMilliseconds = 5000)
-        {
-            if (_readyEvent == 0)
-            {
-                return;
-            }
-
-            uint result = WaitForSingleObject(_readyEvent, (uint)timeoutMilliseconds);
-            AppLog.Debug(result == 0
-                ? "驱动看门狗：已确认持有主程序句柄，开始自我保护"
-                : "驱动看门狗：等待句柄超时，继续自我保护");
         }
 
         /// <summary>
@@ -172,9 +102,12 @@ namespace WindowsPowerTools.Services
         private const uint DbgContinue = 0x00010002;
         private const uint DbgExceptionNotHandled = 0x80010001;
 
+        /// <summary>ContinueDebugEvent 失败日志上限，避免刷屏。</summary>
+        private const int MaxContinueFailureLogs = 20;
+
+        private static int _continueFailures;
+
         private const uint ProcessAllAccess = 0x001F0FFF;
-        private const uint EventModifyState = 0x0002;
-        private const uint DebugAllAccess = 0x001F000F;
 
         // 触发时无论第几次机会都立即转储的致命异常：FailFast / 栈溢出 / 缓冲区溢出
         private static readonly uint[] FatalExceptionCodes =
@@ -211,6 +144,11 @@ namespace WindowsPowerTools.Services
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CheckRemoteDebuggerPresent(
+            nint processHandle, [MarshalAs(UnmanagedType.Bool)] out bool isDebuggerPresent);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool DebugActiveProcess(uint processId);
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -218,46 +156,8 @@ namespace WindowsPowerTools.Services
         private static extern bool DebugSetProcessKillOnExit(
             [MarshalAs(UnmanagedType.Bool)] bool killOnExit);
 
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern nint CreateEventW(
-            nint attributes,
-            [MarshalAs(UnmanagedType.Bool)] bool manualReset,
-            [MarshalAs(UnmanagedType.Bool)] bool initialState,
-            string? name);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern nint OpenEventW(
-            uint desiredAccess,
-            [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
-            string name);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool SetEvent(nint handle);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(nint handle, uint milliseconds);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct ObjectAttributes
-        {
-            public uint Length;
-            public nint RootDirectory;
-            public nint ObjectName;
-            public uint Attributes;
-            public nint SecurityDescriptor;
-            public nint SecurityQualityOfService;
-        }
-
-        [DllImport("ntdll.dll")]
-        private static extern int NtCreateDebugObject(
-            out nint debugObject,
-            uint desiredAccess,
-            ref ObjectAttributes objectAttributes,
-            uint flags);
-
-        [DllImport("ntdll.dll")]
-        private static extern int NtDebugActiveProcess(nint processHandle, nint debugObject);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -299,44 +199,19 @@ namespace WindowsPowerTools.Services
                 // 附加其他进程需要调试权限；提权进程默认已具备但处于禁用状态
                 EnableDebugPrivilege();
 
-                // 优先使用“保护开启前就拿到”的进程句柄：
-                // DebugActiveProcess 会重新按 PID 打开进程，被驱动拒绝（错误 5）。
-                if (_targetProcessHandle != 0)
+                // 目标已经被别的调试器（VS / WinDbg）附加时不要再附加：
+                // 双重调试会导致附加失败，甚至让 CLR 进入致命错误
+                if (IsDebuggerAttached(targetPid))
                 {
-                    var attributes = new ObjectAttributes
-                    {
-                        Length = (uint)Marshal.SizeOf<ObjectAttributes>(),
-                    };
-
-                    int createStatus = NtCreateDebugObject(
-                        out nint debugObject,
-                        DebugAllAccess,
-                        ref attributes,
-                        0);
-                    if (createStatus >= 0)
-                    {
-                        int attachStatus = NtDebugActiveProcess(
-                            _targetProcessHandle,
-                            debugObject);
-                        if (attachStatus >= 0)
-                        {
-                            _debugObjectHandle = debugObject;
-                            AppLog.Operation(
-                                $"驱动看门狗：已用预打开句柄附加为调试器（PID {targetPid}），崩溃时将写出转储");
-                            return true;
-                        }
-
-                        CloseHandle(debugObject);
-                        AppLog.Operation(
-                            $"驱动看门狗：预打开句柄附加失败（NTSTATUS 0x{attachStatus:X8}），尝试常规附加");
-                    }
-                    else
-                    {
-                        AppLog.Operation(
-                            $"驱动看门狗：创建调试对象失败（NTSTATUS 0x{createStatus:X8}），尝试常规附加");
-                    }
+                    AppLog.Operation(
+                        "驱动看门狗：目标进程已被其他调试器附加，跳过调试器附加（仅记录退出码）");
+                    return false;
                 }
 
+                // 只用 Win32 的 DebugActiveProcess / WaitForDebugEvent：
+                // NtDebugActiveProcess 配套的 NtWaitForDebugEvent 输出结构是
+                // DBGUI_WAIT_STATE_CHANGE（不是 DEBUG_EVENT），参数错位会让
+                // NtDebugContinue 一直失败、目标线程永久挂起（表现为启动后白屏）。
                 if (DebugActiveProcess((uint)targetPid))
                 {
                     AppLog.Operation($"驱动看门狗：已附加为调试器（PID {targetPid}），崩溃时将写出转储");
@@ -352,6 +227,25 @@ namespace WindowsPowerTools.Services
             }
 
             return false;
+        }
+
+        /// <summary>目标进程是否已被其他调试器附加（临时打开句柄查询后立即关闭）。</summary>
+        private static bool IsDebuggerAttached(int targetPid)
+        {
+            nint process = OpenProcess(ProcessAllAccess, false, (uint)targetPid);
+            if (process == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                return CheckRemoteDebuggerPresent(process, out bool attached) && attached;
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
         }
 
         /// <summary>启用当前进程令牌中的 SeDebugPrivilege（已启用/不存在时静默返回）。</summary>
@@ -442,9 +336,24 @@ namespace WindowsPowerTools.Services
         {
             int exitCode = 0;
             bool dumped = false;
+            const int ErrorSemTimeout = 121; // ERROR_SEM_TIMEOUT
 
-            while (WaitForDebugEvent(out DebugEvent debugEvent, 500))
+            AppLog.Operation("看门狗：调试循环启动");
+
+            while (true)
             {
+                if (!WaitForDebugEvent(out DebugEvent debugEvent, 500))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == ErrorSemTimeout)
+                    {
+                        continue;
+                    }
+
+                    AppLog.Operation($"看门狗：WaitForDebugEvent 失败（错误码 {err}），调试循环退出");
+                    break;
+                }
+
                 uint status = DbgContinue;
 
                 switch (debugEvent.DebugEventCode)
@@ -486,7 +395,15 @@ namespace WindowsPowerTools.Services
                         break;
                 }
 
-                ContinueDebugEvent(debugEvent.ProcessId, debugEvent.ThreadId, status);
+                if (!ContinueDebugEvent(debugEvent.ProcessId, debugEvent.ThreadId, status)
+                    && _continueFailures < MaxContinueFailureLogs)
+                {
+                    // 继续失败会导致该线程一直挂起（表现为界面卡死），必须记录下来
+                    _continueFailures++;
+                    AppLog.Error(
+                        $"看门狗：ContinueDebugEvent 失败（错误码 {Marshal.GetLastWin32Error()}），" +
+                        $"线程 {debugEvent.ThreadId} 可能保持挂起");
+                }
 
                 if (debugEvent.DebugEventCode == ExitProcessDebugEvent)
                 {
@@ -494,7 +411,7 @@ namespace WindowsPowerTools.Services
                 }
             }
 
-            AppLog.Operation($"看门狗：主程序退出码 0x{exitCode:X8}（{exitCode}）");
+            AppLog.Operation($"看门狗：主程序退出码 0x{exitCode:X8}（{exitCode}），HasExited={target.HasExited}");
 
             if (exitCode != 0 && !dumped)
             {
@@ -520,13 +437,8 @@ namespace WindowsPowerTools.Services
                     CrashReporter.DumpDirectory,
                     $"watchdog-{DateTime.Now:yyyyMMdd-HHmmss}-{processId}.dmp");
 
-                nint process = _targetProcessHandle;
-                bool ownsHandle = false;
-                if (process == 0)
-                {
-                    process = OpenProcess(processAllAccess, false, (uint)processId);
-                    ownsHandle = true;
-                }
+                nint process = OpenProcess(processAllAccess, false, (uint)processId);
+                bool ownsHandle = process != 0;
 
                 if (process == 0)
                 {
@@ -752,16 +664,6 @@ namespace WindowsPowerTools.Services
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden,
                 };
-
-                // 先建好“句柄就绪”事件，再由看门狗在打开目标句柄后置位
-                if (_readyEvent == 0)
-                {
-                    _readyEvent = CreateEventW(
-                        0,
-                        manualReset: true,
-                        initialState: false,
-                        ReadyEventName(Environment.ProcessId));
-                }
 
                 Process.Start(startInfo);
                 AppLog.Debug($"驱动看门狗：已启动（监视 PID {Environment.ProcessId}）");

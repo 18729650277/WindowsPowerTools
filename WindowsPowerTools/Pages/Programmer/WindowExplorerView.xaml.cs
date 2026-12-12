@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using WindowsPowerTools.Controls;
 using WindowsPowerTools.Services;
+using WindowsPowerTools.Services.Programmer;
 
 namespace WindowsPowerTools.Pages.Programmer
 {
@@ -51,6 +52,9 @@ namespace WindowsPowerTools.Pages.Programmer
 
         /// <summary>每秒自动刷新。</summary>
         private DispatcherQueueTimer? _refreshTimer;
+
+        /// <summary>是否正在刷新（枚举在后台线程，同一时间只跑一次）。</summary>
+        private bool _refreshing;
 
         /// <summary>已打开的右键菜单及其目标句柄（窗口消失时关闭）。</summary>
         private MenuFlyout? _openMenu;
@@ -134,11 +138,6 @@ namespace WindowsPowerTools.Pages.Programmer
             // Delete 关闭选中的窗口；Ctrl+Delete 用内核结束窗口所属进程
             WindowTable.DeleteRequested += (_, e) => _ = DeleteSelectedWindowsAsync(e.UseDriver);
 
-            Loaded += (_, _) =>
-            {
-                StartRefreshTimer();
-                RefreshWindows();
-            };
             Unloaded += (_, _) =>
             {
                 _refreshTimer?.Stop();
@@ -152,6 +151,23 @@ namespace WindowsPowerTools.Pages.Programmer
 
                 CloseContextMenu();
             };
+        }
+
+        /// <summary>
+        /// 标签页切换时启用 / 暂停每秒刷新：隐藏的标签不枚举、不更新列表，
+        /// 避免后台遍历与界面重建持续占用 UI 线程。
+        /// </summary>
+        public void SetActive(bool active)
+        {
+            if (active)
+            {
+                StartRefreshTimer();
+                RefreshWindows();
+            }
+            else
+            {
+                _refreshTimer?.Stop();
+            }
         }
 
         /// <summary>按当前语言刷新静态文案（列表项文案随重建一起刷新）。</summary>
@@ -191,10 +207,35 @@ namespace WindowsPowerTools.Pages.Programmer
         /// <summary>
         /// 重新枚举所有顶层窗口，并按当前过滤条件刷新列表。
         /// 自动刷新时按句柄复用对象、保留图标缓存；手动刷新会重新读取图标。
+        /// 枚举在后台线程完成，避免每秒遍历上百个窗口时卡住界面。
         /// </summary>
-        private void RefreshWindows(bool manual = false)
+        private void RefreshWindows(bool manual = false) => _ = RefreshWindowsAsync(manual);
+
+        private async Task RefreshWindowsAsync(bool manual)
         {
-            List<WindowInfo> fresh = WindowInfoService.EnumerateWindows();
+            if (_refreshing)
+            {
+                return;
+            }
+
+            _refreshing = true;
+            try
+            {
+                List<WindowInfo> fresh = await WindowQueryService.EnumerateAsync();
+                ApplyWindows(fresh, manual);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("刷新窗口列表失败", ex);
+            }
+            finally
+            {
+                _refreshing = false;
+            }
+        }
+
+        private void ApplyWindows(List<WindowInfo> fresh, bool manual)
+        {
             var windows = new List<WindowInfo>(fresh.Count);
             var alive = new HashSet<nint>();
 

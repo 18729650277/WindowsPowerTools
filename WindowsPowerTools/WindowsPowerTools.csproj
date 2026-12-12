@@ -6,7 +6,7 @@
     <RootNamespace>WindowsPowerTools</RootNamespace>
     <!-- 版本与版权：会写入 exe 文件属性，需与安装包（.iss）中的版本保持一致 -->
     <!-- 版本号格式 x.x.xxx：build.ps1 每次构建把第三段自增，reversion.ps1 可手动指定 -->
-    <Version>3.0.102</Version>
+    <Version>3.1.131</Version>
     <Company>BytesThrong</Company>
     <Product>Windows Power Tools</Product>
     <AssemblyTitle>Windows Power Tools</AssemblyTitle>
@@ -19,6 +19,15 @@
     <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
     <WinUISDKReferences>false</WinUISDKReferences>
+    <!-- 免安装（非 MSIX）自包含发布：让 dotnet build / VS 调试与 build.ps1 的发布使用同一套
+         Windows App SDK 布局，否则 VS 调试会因缺少运行时注册报 REGDB_E_CLASSNOTREG (0x80040154) -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <!-- 未显式指定 RID 时按平台补默认值（SelfContained 需要 RID），命令行 -p:RuntimeIdentifier 优先 -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'x86'">win-x86</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <Nullable>enable</Nullable>
     <!-- 只保留简体中文附属资源，避免发布目录出现大量无用语言文件夹 -->
     <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>

@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿﻿﻿﻿using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -91,9 +91,14 @@ namespace WindowsPowerTools.Services
         private const uint IoctlRansomwareClearBaits = 0x00222090; // 0x824
         private const uint IoctlRansomwarePoll = 0x00222094; // 0x825
         private const uint IoctlRansomwareRelease = 0x00222098; // 0x826
+        private const uint IoctlScanMemory = 0x0022209C; // 0x827
 
         // 与驱动 WPT_MEMORY_MAX_LENGTH 一致：单次读写最多 64KB
         internal const int MaxMemoryLength = 0x10000;
+
+        internal const int MaxScanLength = 0x400000;   // 4 MB / 次，与驱动 WPT_SCAN_MAX_LENGTH 一致
+        internal const int MaxScanPattern = 4096;
+        internal const int MaxScanHits = 512;
 
         // WPT_MEMORY_REQUEST / WPT_MEMORY_READ_RESPONSE 头部长度
         private const int MemoryRequestSize = 16;
@@ -121,6 +126,50 @@ namespace WindowsPowerTools.Services
         private const int StatusAccessDenied = unchecked((int)0xC0000022);
 
         /// <summary>内核操作留痕：进程被静默终止后，app.log 最后一行即最后执行的驱动操作。</summary>
+        private static readonly object DeviceLock = new();
+        private static nint _cachedDevice;
+
+        /// <summary>
+        /// 复用驱动设备句柄。高频内存扫描时每 64 KB 都 CreateFile/CloseHandle
+        /// 会产生上万次设备开关并让驱动反复创建/清理对象，是崩溃（0x80131506）
+        /// 与性能问题的重要来源；这里缓存句柄，失效时自动重建。
+        /// </summary>
+        private static nint GetDevice()
+        {
+            lock (DeviceLock)
+            {
+                if (_cachedDevice != 0 && _cachedDevice != -1)
+                {
+                    return _cachedDevice;
+                }
+
+                nint device = CreateFileW(
+                    DevicePath, GenericRead | GenericWrite, FileShareReadWrite, 0,
+                    OpenExisting, 0, 0);
+                if (device == 0 || device == -1)
+                {
+                    return 0;
+                }
+
+                _cachedDevice = device;
+                return device;
+            }
+        }
+
+        /// <summary>驱动重启/卸载后丢弃失效的缓存句柄。</summary>
+        internal static void InvalidateDevice()
+        {
+            lock (DeviceLock)
+            {
+                if (_cachedDevice != 0 && _cachedDevice != -1)
+                {
+                    CloseHandle(_cachedDevice);
+                }
+
+                _cachedDevice = 0;
+            }
+        }
+
         private static void Trace(string action) => AppLog.Operation("驱动：" + action);
 
         private static bool IsSelfProcess(uint processId) =>
@@ -693,9 +742,8 @@ namespace WindowsPowerTools.Services
             BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(8, 4), (uint)length);
             BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(12, 4), processId);
 
-            nint device = CreateFileW(
-                DevicePath, GenericRead | GenericWrite, FileShareReadWrite, 0, OpenExisting, 0, 0);
-            if (device == 0 || device == -1)
+            nint device = GetDevice();
+            if (device == 0)
             {
                 status = Marshal.GetLastWin32Error();
                 return DriverCallState.NotLoaded;
@@ -715,6 +763,11 @@ namespace WindowsPowerTools.Services
                         0))
                 {
                     status = Marshal.GetLastWin32Error();
+                    if (status == 6) // ERROR_INVALID_HANDLE：驱动被重载，丢弃缓存句柄
+                    {
+                        InvalidateDevice();
+                    }
+
                     return DriverCallState.Failed;
                 }
 
@@ -734,10 +787,119 @@ namespace WindowsPowerTools.Services
                 Array.Copy(output, MemoryReadHeaderSize, buffer, 0, length);
                 return DriverCallState.Success;
             }
-            finally
+            catch
             {
-                CloseHandle(device);
+                InvalidateDevice();
+                throw;
             }
+        }
+
+        /// <summary>
+        /// 在目标进程 [address, address+length) 内扫描 pattern，由驱动完成逐块读取与匹配。
+        /// 用户态不再分配 64 KB 缓冲、也不再每块一次 IOCTL。hits 返回命中地址；
+        /// truncated 表示命中数超过上限被截断。需驱动支持 IOCTL 0x827。
+        /// </summary>
+        public static DriverCallState ScanMemory(
+            uint processId,
+            ulong address,
+            int length,
+            byte[] pattern,
+            bool[] wildcard,
+            out ulong[] hits,
+            out bool truncated,
+            out int scanned,
+            out int status)
+        {
+            hits = Array.Empty<ulong>();
+            truncated = false;
+            scanned = 0;
+            status = 0;
+
+            if (pattern == null || pattern.Length == 0 || pattern.Length > MaxScanPattern)
+            {
+                status = unchecked((int)0xC000000D); // STATUS_INVALID_PARAMETER
+                return DriverCallState.Failed;
+            }
+
+            if (wildcard == null || wildcard.Length != pattern.Length)
+            {
+                status = unchecked((int)0xC000000D);
+                return DriverCallState.Failed;
+            }
+
+            if (length <= 0 || length > MaxScanLength)
+            {
+                status = unchecked((int)0xC000000D);
+                return DriverCallState.Failed;
+            }
+
+            int wildcardBytes = (pattern.Length + 7) / 8;
+            byte[] input = new byte[24 + pattern.Length + wildcardBytes];
+            BinaryPrimitives.WriteUInt64LittleEndian(input.AsSpan(0, 8), address);
+            BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(8, 4), (uint)length);
+            BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(12, 4), processId);
+            BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(16, 4), (uint)pattern.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(20, 4), MaxScanHits);
+            pattern.CopyTo(input, 24);
+
+            for (int i = 0; i < pattern.Length; i++)
+            {
+                if (wildcard[i])
+                {
+                    input[24 + pattern.Length + (i >> 3)] |= (byte)(1 << (i & 7));
+                }
+            }
+
+            byte[] output = new byte[16 + MaxScanHits * 8];
+
+            nint device = GetDevice();
+            if (device == 0)
+            {
+                status = Marshal.GetLastWin32Error();
+                return DriverCallState.NotLoaded;
+            }
+
+            if (!DeviceIoControl(
+                    device,
+                    IoctlScanMemory,
+                    input,
+                    (uint)input.Length,
+                    output,
+                    (uint)output.Length,
+                    out _,
+                    0))
+            {
+                status = Marshal.GetLastWin32Error();
+                if (status == 6)
+                {
+                    InvalidateDevice();
+                }
+
+                return DriverCallState.Failed;
+            }
+
+            status = BinaryPrimitives.ReadInt32LittleEndian(output.AsSpan(0, 4));
+            scanned = BinaryPrimitives.ReadInt32LittleEndian(output.AsSpan(4, 4));
+            int hitCount = BinaryPrimitives.ReadInt32LittleEndian(output.AsSpan(8, 4));
+            truncated = BinaryPrimitives.ReadInt32LittleEndian(output.AsSpan(12, 4)) != 0;
+
+            if (status < 0)
+            {
+                return DriverCallState.Failed;
+            }
+
+            if (hitCount < 0 || hitCount > MaxScanHits)
+            {
+                hitCount = 0;
+            }
+
+            hits = new ulong[hitCount];
+            for (int i = 0; i < hitCount; i++)
+            {
+                hits[i] = BinaryPrimitives.ReadUInt64LittleEndian(output.AsSpan(16 + i * 8, 8));
+            }
+
+            return DriverCallState.Success;
         }
 
         /// <summary>
@@ -770,9 +932,8 @@ namespace WindowsPowerTools.Services
             BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(12, 4), processId);
             data.CopyTo(input, MemoryRequestSize);
 
-            nint device = CreateFileW(
-                DevicePath, GenericRead | GenericWrite, FileShareReadWrite, 0, OpenExisting, 0, 0);
-            if (device == 0 || device == -1)
+            nint device = GetDevice();
+            if (device == 0)
             {
                 status = Marshal.GetLastWin32Error();
                 return DriverCallState.NotLoaded;
@@ -799,9 +960,10 @@ namespace WindowsPowerTools.Services
                 written = BinaryPrimitives.ReadInt32LittleEndian(output.AsSpan(4, 4));
                 return status >= 0 ? DriverCallState.Success : DriverCallState.Failed;
             }
-            finally
+            catch
             {
-                CloseHandle(device);
+                InvalidateDevice();
+                throw;
             }
         }
 

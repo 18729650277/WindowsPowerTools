@@ -1,4 +1,4 @@
-﻿﻿﻿﻿using System;
+﻿﻿﻿﻿﻿﻿﻿﻿using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -69,45 +69,6 @@ namespace WindowsPowerTools.Services
         /// <summary>发布目录中的驱动路径（由项目发布时从驱动工程产物复制过来）。</summary>
         public static string ExpectedDriverPath =>
             Path.Combine(AppContext.BaseDirectory, "driver", "WindowsPowerToolsDriver.sys");
-
-        /// <summary>
-        /// 驱动可用时保护当前进程（程序自身），避免被任务管理器或其他程序结束。
-        /// 仅在驱动加载后调用，用户主动取消保护后不会自动重复加回。
-        /// </summary>
-        public static void EnsureSelfProtection()
-        {
-            if (!DriverClient.IsDriverRunning())
-            {
-                return;
-            }
-
-            uint pid = (uint)Environment.ProcessId;
-            if (DriverClient.QueryProcessProtected(pid, out bool isProtected, out _) ==
-                DriverCallState.Success && isProtected)
-            {
-                return;
-            }
-
-            // 先确认看门狗已经拿到本进程句柄，再开启自我保护：
-            // 否则驱动开启保护后，调试器 / 转储工具再也无法打开本进程。
-            DriverWatchdog.WaitForTargetHandleOpened();
-
-            int status = 0;
-            for (int attempt = 0; attempt < 5; attempt++)
-            {
-                if (DriverClient.SetProtected(pid, true, out status) ==
-                    DriverCallState.Success)
-                {
-                    AppLog.Operation($"自我保护：已保护当前进程（PID {pid}）");
-                    return;
-                }
-
-                // 驱动刚启动时设备可能尚未就绪，稍等重试
-                Thread.Sleep(200);
-            }
-
-            AppLog.Error($"自我保护失败：PID {pid}，状态 0x{status:X8}");
-        }
 
         /// <summary>尝试加载驱动；失败时返回 Win32 错误码与系统错误描述。</summary>
         public static LoadState Load(out int errorCode, out string errorMessage)
@@ -203,7 +164,6 @@ namespace WindowsPowerTools.Services
                         {
                             // 已由别的进程拉起（或上次异常退出遗留），本进程接手后同样安排看门狗
                             DriverWatchdog.EnsureStarted();
-                            EnsureSelfProtection();
                             return LoadState.AlreadyRunning;
                         }
 
@@ -231,7 +191,6 @@ namespace WindowsPowerTools.Services
                     if (startError == ErrorServiceAlreadyRunning)
                     {
                         DriverWatchdog.EnsureStarted();
-                        EnsureSelfProtection();
                         return LoadState.AlreadyRunning;
                     }
 
@@ -241,7 +200,6 @@ namespace WindowsPowerTools.Services
                 // 本次真正拉起了驱动：记下来，退出时由本进程负责停掉
                 StartedByThisProcess = true;
                 DriverWatchdog.EnsureStarted();
-                EnsureSelfProtection();
                 return LoadState.Success;
             }
             finally

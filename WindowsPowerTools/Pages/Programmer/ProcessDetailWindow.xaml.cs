@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using WindowsPowerTools.Services;
+using WindowsPowerTools.Services.Programmer;
 
 namespace WindowsPowerTools.Pages.Programmer
 {
@@ -38,12 +39,12 @@ namespace WindowsPowerTools.Pages.Programmer
         }
 
         /// <summary>读取并填充进程属性；进程已退出时只保留提示。</summary>
-        private void Refresh()
+        private async void Refresh()
         {
             ProcessDetails details;
             try
             {
-                details = ProcessInfoService.GetDetails(_processId);
+                details = await ProcessQueryService.GetDetailsAsync(_processId);
             }
             catch (Exception ex)
             {

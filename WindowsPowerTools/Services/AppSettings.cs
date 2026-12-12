@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -520,45 +520,62 @@ namespace WindowsPowerTools.Services
         }
 
         // ------------------------------------------------------------------
-        // 文件保护（微过滤器）路径
+        // 文件保护（过滤器 / 内核霸占）路径
         // ------------------------------------------------------------------
 
-        /// <summary>受文件保护驱动保护的路径列表（Windows 路径）。</summary>
-        public static IReadOnlyList<string> ProtectedFilePaths => _model.ProtectedFilePaths;
+        /// <summary>文件保护规则：路径 + 模式（过滤器 / 霸占）+ 拦截权限位。</summary>
+        public static IReadOnlyList<ProtectedPathRule> ProtectedFileRules => _model.ProtectedFileRules;
 
-        public static void AddProtectedFilePath(string path)
+        /// <summary>写入一条保护规则（同路径已存在时覆盖模式与权限位）。</summary>
+        public static void SetProtectedFileRule(string path, int mode, int permissions)
         {
             if (string.IsNullOrWhiteSpace(path))
             {
                 return;
             }
 
-            if (!_model.ProtectedFilePaths.Any(
-                    item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase)))
+            ProtectedPathRule? existing = _model.ProtectedFileRules.FirstOrDefault(
+                item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
             {
-                _model.ProtectedFilePaths.Add(path);
+                if (existing.Mode == mode && existing.Permissions == permissions)
+                {
+                    return;
+                }
+
+                existing.Mode = mode;
+                existing.Permissions = permissions;
                 Save();
+                return;
             }
+
+            _model.ProtectedFileRules.Add(new ProtectedPathRule
+            {
+                Path = path,
+                Mode = mode,
+                Permissions = permissions,
+            });
+            Save();
         }
 
-        public static void RemoveProtectedFilePath(string path)
+        public static void RemoveProtectedFileRule(string path)
         {
-            int removed = _model.ProtectedFilePaths.RemoveAll(
-                item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
+            int removed = _model.ProtectedFileRules.RemoveAll(
+                item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase));
             if (removed > 0)
             {
                 Save();
             }
         }
 
-        public static void ClearProtectedFilePaths()
+        public static void ClearProtectedFileRules()
         {
-            if (_model.ProtectedFilePaths.Count == 0)
+            if (_model.ProtectedFileRules.Count == 0)
             {
                 return;
             }
 
-            _model.ProtectedFilePaths.Clear();
+            _model.ProtectedFileRules.Clear();
             Save();
         }
 
@@ -701,7 +718,10 @@ namespace WindowsPowerTools.Services
             /// <summary>各列表的列布局偏好（键为列表面标识，如 process / window）。</summary>
             public Dictionary<string, ColumnLayoutPreference> ColumnLayouts { get; set; } = new();
 
-            /// <summary>受文件保护驱动保护的路径（Windows 路径）。</summary>
+            /// <summary>文件保护规则（路径 + 模式 + 权限位）。</summary>
+            public List<ProtectedPathRule> ProtectedFileRules { get; set; } = new();
+
+            /// <summary>旧版仅记录路径的保护列表：加载时迁移到 ProtectedFileRules。</summary>
             public List<string> ProtectedFilePaths { get; set; } = new();
 
             public static SettingsModel CreateDefault() => new();
@@ -807,8 +827,38 @@ namespace WindowsPowerTools.Services
 
                 QuickBarIds = validIds;
 
+                ProtectedFileRules ??= new List<ProtectedPathRule>();
+                ProtectedFileRules.RemoveAll(
+                    rule => rule is null || string.IsNullOrWhiteSpace(rule.Path));
+                foreach (ProtectedPathRule rule in ProtectedFileRules)
+                {
+                    rule.Path = rule.Path.Trim();
+                    rule.Mode = rule.Mode == 1 ? 1 : 0;
+                    rule.Permissions &= ProtectedPathRule.AllPermissions;
+                    if (rule.Permissions == 0)
+                    {
+                        rule.Permissions = ProtectedPathRule.DefaultPermissions;
+                    }
+                }
+
+                // 旧版只保存路径：迁移成默认权限的过滤器规则
                 ProtectedFilePaths ??= new List<string>();
                 ProtectedFilePaths.RemoveAll(string.IsNullOrWhiteSpace);
+                foreach (string legacyPath in ProtectedFilePaths)
+                {
+                    if (!ProtectedFileRules.Any(rule => string.Equals(
+                            rule.Path, legacyPath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        ProtectedFileRules.Add(new ProtectedPathRule
+                        {
+                            Path = legacyPath,
+                            Mode = 0,
+                            Permissions = ProtectedPathRule.DefaultPermissions,
+                        });
+                    }
+                }
+
+                ProtectedFilePaths.Clear();
 
                 ColumnLayouts ??= new Dictionary<string, ColumnLayoutPreference>();
                 foreach (KeyValuePair<string, ColumnLayoutPreference> entry in ColumnLayouts)
@@ -825,5 +875,37 @@ namespace WindowsPowerTools.Services
                 return this;
             }
         }
+    }
+
+    /// <summary>
+    /// 一条文件保护规则：路径、保护方式（过滤器 / 内核霸占）与要拦截的操作。
+    /// 权限位与驱动（WPT_FILE_PERM_*）保持一致。
+    /// </summary>
+    public sealed class ProtectedPathRule
+    {
+        public const int ModeFilter = 0;
+        public const int ModeOccupy = 1;
+
+        public const int PermissionRead = 0x1;
+        public const int PermissionWrite = 0x2;
+        public const int PermissionDelete = 0x4;
+        public const int PermissionRename = 0x8;
+
+        /// <summary>全部权限位。</summary>
+        public const int AllPermissions =
+            PermissionRead | PermissionWrite | PermissionDelete | PermissionRename;
+
+        /// <summary>默认拦截：写、删除、重命名（允许读取）。</summary>
+        public const int DefaultPermissions =
+            PermissionWrite | PermissionDelete | PermissionRename;
+
+        /// <summary>受保护的 Windows 路径。</summary>
+        public string Path { get; set; } = string.Empty;
+
+        /// <summary>保护方式：0 = 过滤器，1 = 内核霸占。</summary>
+        public int Mode { get; set; }
+
+        /// <summary>拦截的权限位组合。</summary>
+        public int Permissions { get; set; } = DefaultPermissions;
     }
 }

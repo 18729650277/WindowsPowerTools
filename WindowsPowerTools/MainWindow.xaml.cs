@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -985,9 +985,6 @@ namespace WindowsPowerTools
 
             if (PrivilegeService.IsElevated)
             {
-                // 驱动已由其他进程拉起时也启用自我保护
-                _ = Task.Run(DriverLoadService.EnsureSelfProtection);
-
                 // 管理员身份已确认：按设置自动加载内核驱动（未开启高级模式时不执行）
                 _ = AutoLoadDriverAsync();
                 return;

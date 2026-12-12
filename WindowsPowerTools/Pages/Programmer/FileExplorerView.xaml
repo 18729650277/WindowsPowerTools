@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <UserControl
     x:Class="WindowsPowerTools.Pages.Programmer.FileExplorerView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -307,7 +307,9 @@
                 </StackPanel>
                 <Button.Flyout>
                     <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                        <MenuFlyoutItem x:Name="ProtectSelectedItem" Click="ProtectSelected_Click" />
+                        <MenuFlyoutItem x:Name="ProtectFilterItem" Click="ProtectFilter_Click" />
+                        <MenuFlyoutItem x:Name="ProtectOccupyItem" Click="ProtectOccupy_Click" />
+                        <MenuFlyoutSeparator />
                         <MenuFlyoutItem x:Name="UnprotectSelectedItem" Click="UnprotectSelected_Click" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem x:Name="ClearProtectionItem" Click="ClearProtection_Click" />
